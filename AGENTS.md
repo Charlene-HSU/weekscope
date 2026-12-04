@@ -9,6 +9,32 @@ Weekscope 是面向大眾、持續營運的個人排程服務。功能優先順�
 - 週曆採用 FullCalendar 的週時間格，區分已忙碌、建議任務與模擬停用的時段。使用文字標記變更與缺口；鍵盤使用者也能透過起訖時間表單建立相同的模擬。
 - 把條件輸入與結果畫面拆開。週曆選取、表單及未來的自然語言輸入，都產生相同的模擬請求；結果畫面只呈現後端回傳的排程與差異。
 
+## 全站視覺與互動
+
+Weekscope 沿用 Personal Web 的設計系統，適用於登入、週曆、任務、What-if、帳號設定，以及載入、空白、錯誤與找不到頁面的狀態。建立前端時，將參考版的主題、樣式合併設定與用到的共用元件納入 Weekscope，讓單獨 checkout 的專案即可建置。下列路徑皆以 `frontend/` 為根。設計基準為 Personal Web 的 `d5f55ab`。[設計規則](https://github.com/Charlene-HSU/Personal-Website/blob/d5f55ab487b377ba1b491747818a557100554a0f/AGENTS.md#design-tokens-mandatory) · [主題樣式表](https://github.com/Charlene-HSU/Personal-Website/blob/d5f55ab487b377ba1b491747818a557100554a0f/src/index.css) · [共用元件](https://github.com/Charlene-HSU/Personal-Website/tree/d5f55ab487b377ba1b491747818a557100554a0f/src/components)
+
+| 元素 | Weekscope 使用規則 |
+| --- | --- |
+| 底色與層次 | 頁面用 `background`（#0A0A0A），面板用 `surface`（#141414），主文字用 `foreground`（#FAFAFA），次要文字用 `gray`（#A1A1A1）。用 1px `rule`（#2A2A2A）細線和留白分區，面板無陰影。 |
+| 操作與狀態 | `green`（#8DF280）用於主要動作和成功狀態，`blue`（#6A74E3）用於連結和焦點，`yellow`（#FCBF30）用於警示，`red`（#FF625B）用於錯誤。以「截止前缺 2 小時」「同步失敗」等文字說明狀態。 |
+| 字體與字階 | 內文及中文使用自託管 Noto Sans TC、Inter 和系統字型；拉丁導覽標籤、日期、時間與工時數字使用 JetBrains Mono。使用 400、700 兩種字重。頁名用 `text-display`（桌面 48px／手機 32px），內文用 `text-paragraph`（16px／15px）。使用者輸入的任務名稱要能透過系統字型顯示字集外的中文字。 |
+| 導覽與版面 | 沿用固定於頂端的半透明膠囊導覽列（`bg-black/35`），目前頁使用綠色與 `aria-current="page"`，手機使用選單。頁面沿用 `SectionShell` 的 `px-6`、`pt-header` 和置中 `max-w-content`（60rem）內容欄。區段負責上下留白，欄內以統一的 `gap` 排列。 |
+| 元件與間距 | 間距以 0.25rem 為基準。按鈕和輸入框沿用 `h-control` 與 `rounded-md`；相鄰面板的組合外角用 `xl`、相接內角用 `sm`。任務詳情可沿用 Personal Web 帶三點標題列的 `Terminal` 面板，標題直接寫任務名稱。 |
+
+### 實作規則
+
+- 在 `src/index.css` 的 Tailwind `@theme` 集中定義顏色、字型、字級、行高、圓角與尺寸，保留參考版對 Tailwind 預設值的重設。尺寸以 rem 定義，手機覆寫集中在寬度小於 48rem 的區段。元件使用具名 token 與間距刻度，避免寫入一次性的任意值。新增 token 時記錄用途，新增字級或具名間距時同步更新 `src/lib/utils.ts` 的 tailwind-merge 設定。
+- 通用控制項使用 `src/components/ui/` 的 Base UI 封裝。按鈕沿用 `primary`、`outline`、`ghost`、`inverted` 樣式；導向其他頁面的操作使用連結配 `buttonVariants()`。圖示採 lucide-react，純圖示按鈕提供可讀名稱與 Tooltip，登入提供者使用正式品牌素材。
+- 介面文案、狀態說明與輔助標籤集中在 `src/content/`；動態數字用具名參數填入完整句子。日期和時間依介面語言與使用者設定的時區格式化。頁面使用語意標籤、連續的標題層級與正確的 `lang`。
+
+### 套用到排程介面
+
+- **登入與設定**使用相同內容欄、標題層級及表單間距。Google 和 GitHub 登入入口等高、同等醒目；連線狀態與表單錯誤顯示在對應控制項旁。
+- **週曆與任務**將 FullCalendar 的底色、格線、事件、今日與選取狀態映射到全站 token。換週、回到今天與建立模擬沿用共用控制項。在手機提供同一週的逐日清單，保留工時、期限與時段選取操作。
+- **What-if** 在桌面將「原排程」與「模擬後」面板並排，在手機依序堆疊。每項變更列出日期、原時段、新時段或工時缺口，讓使用者僅閱讀文字也能比較。
+
+**畫面驗收**涵蓋桌面與手機。用相同視窗寬度並列對照 Personal Web 與 Weekscope 的導覽列、內容左緣、標題字階、按鈕高度和焦點樣式；再以鍵盤完成週曆選時段、執行試算和關閉對話框。所有互動元素沿用 `focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue`，文字與控制項對比符合 WCAG AA，開啟 `prefers-reduced-motion` 時停用裝飾性動態。
+
 ## 登入、身分綁定與私人工作區
 
 登入頁提供「使用 Google 繼續」與「使用 GitHub 繼續」。兩個入口共用 Weekscope 帳號、session 與登出流程。後端依提供者執行各自的身分驗證。
