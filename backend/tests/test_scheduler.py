@@ -16,7 +16,10 @@ def slot(day, a, b):
     return Slot(start=at(day, a), end=at(day, b))
 
 
-def task(key="design", minutes=300, due=at(4, 17)):
+FRIDAY_DEADLINE = at(4, 17)
+
+
+def task(key="design", minutes=300, due=FRIDAY_DEADLINE):
     return TaskInput(id=key, title=key.title(), estimate_minutes=minutes, deadline=due)
 
 
