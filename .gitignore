@@ -1,0 +1,35 @@
+# Local configuration and Google OAuth files
+.env
+.env.*
+!.env.example
+credentials.json
+client_secret*.json
+token.json
+
+# Personal schedules and SQLite sidecar files
+/data/
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+
+# Frontend
+node_modules/
+dist/
+.tanstack/
+*.tsbuildinfo
+coverage/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Local editor and OS files
+.idea/
+.DS_Store
