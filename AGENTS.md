@@ -9,12 +9,28 @@ Weekscope 是面向大眾、持續營運的個人排程服務。功能優先順�
 - 週曆採用 FullCalendar 的週時間格，區分已忙碌、建議任務與模擬停用的時段。使用文字標記變更與缺口；鍵盤使用者也能透過起訖時間表單建立相同的模擬。
 - 把條件輸入與結果畫面拆開。週曆選取、表單及未來的自然語言輸入，都產生相同的模擬請求；結果畫面只呈現後端回傳的排程與差異。
 
-## 帳號與私人工作區
+## 登入、身分綁定與私人工作區
 
-- 第一版採 Google OpenID Connect 登入。首次成功登入時建立 Weekscope 帳號，再次登入時依已驗證的 `issuer` 與 `sub` 找回同一帳號。資料表關聯使用內部使用者 ID，電子郵件僅供顯示。[Google 登入文件](https://developers.google.com/identity/openid-connect/openid-connect)
-- FastAPI 透過 OIDC 用戶端套件處理登入回呼與權杖驗證。後端管理可撤銷、有期限的 session；正式環境使用同站 HTTPS 和 `HttpOnly`、`Secure`、`SameSite=Lax` cookie，並對修改資料的請求做 CSRF 防護。使用者登出時，後端立即撤銷該 session。
+登入頁提供「使用 Google 繼續」與「使用 GitHub 繼續」。兩個入口共用 Weekscope 帳號、session 與登出流程。後端依提供者執行各自的身分驗證。
+
+| 登入方式 | 後端如何辨識使用者 | 要求的資料 |
+| --- | --- | --- |
+| Google OpenID Connect | 驗證 ID token 的簽章、簽發者、受眾、期限與 nonce，以受信任的 Google issuer 和 `sub` 識別身分。 | 使用登入所需的 OIDC scopes；行事曆與 Tasks 另行授權。[Google 登入文件](https://developers.google.com/identity/openid-connect/openid-connect) |
+| GitHub OAuth App | 由後端完成 authorization code flow 與 PKCE (S256)，再用 access token 呼叫 `GET https://api.github.com/user`，取數字 `id` 作為穩定身分。 | 使用專供登入的 OAuth App，只取公開身分。即使使用者隱藏 email 或更改 GitHub 帳號名稱，仍可登入；完成身分查詢後即丟棄 access token。[GitHub OAuth 流程](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps) · [GitHub 使用者 API](https://docs.github.com/en/rest/users/users#get-the-authenticated-user) |
+
+- 資料歸屬內部 `users.id`。以 `auth_identities(user_id, provider, subject)` 對應外部身分，`(provider, subject)` 設唯一限制。首次登入在同一筆交易建立帳號與身分，重複或並發回呼只會對應到一個帳號。即使兩家回傳相同 email，也只有使用者主動綁定才會共用帳號。
+- 綁定第二種登入方式時，使用者從已登入的設定頁開始，重新驗證目前身分，再驗證要加入的身分。回呼綁定發起操作的 session、提供者與用途。若身分已屬其他帳號，保留兩邊原有歸屬；解除綁定時以交易確保至少保有一種登入方式。
+- 登入、綁定與資料授權均由後端驗證短效、一次性的 `state`。以各環境設定的 origin 產生 redirect URI。開發與測試使用各自的 OAuth 應用設定；正式環境在提供者後台登記下列完整網址。
+
+| 正式用途 | Callback URL |
+| --- | --- |
+| Google 登入或綁定登入身分 | `https://scope.wowkfccc.link/api/auth/google/callback` |
+| GitHub 登入或綁定登入身分 | `https://scope.wowkfccc.link/api/auth/github/callback` |
+| 連接 Google 行事曆與 Tasks | `https://scope.wowkfccc.link/api/connections/google/callback` |
+
+- 完成登入後換發有期限、可撤銷的 Weekscope session，供所有 API Pod 共用。正式環境使用 HTTPS 及 `HttpOnly`、`Secure`、`SameSite=Lax` cookie，修改資料的請求需驗證 CSRF。登出時後端立即撤銷該 session。
 - 私人 API 從 session 取得擁有者。查詢或修改任務、時段、資料連線與排程快照時，同時比對擁有者與資源 ID；模擬、快取、同步工作也要沿用該帳號範圍。
-- 把「登入 Weekscope」和「授權讀取 Google 行事曆與 Tasks」設計成兩個操作。登入後即可設定時區及可投入時段，點選連接資料來源時才請求對應的唯讀權限。若使用者略過或撤銷授權，設定頁可顯示連線狀態並提供重連。[Google 網頁應用程式 OAuth 指南](https://developers.google.com/identity/protocols/oauth2/web-server)
+- 以任一方式登入後即可設定時區及可投入時段。點選「連接 Google 行事曆與 Tasks」才請求對應的唯讀權限，並把資料連線綁到當前 Weekscope 使用者。以 GitHub 登入的人也能完整使用這個流程；連接 Google 資料本身不會增加登入方式。略過或撤銷授權後仍可登入，設定頁顯示連線狀態與重連入口。[Google 網頁應用程式 OAuth 指南](https://developers.google.com/identity/protocols/oauth2/web-server)
 
 ## 後端、資料庫與同步
 
@@ -26,10 +42,21 @@ Weekscope 是面向大眾、持續營運的個人排程服務。功能優先順�
 - Google Tasks 的 `due` 是預定處理日期。保留其日期語意，讓使用者另外填寫真正的截止時間與剩餘工時。缺少期限時顯示「待確認期限」，缺少工時時顯示「待估」。
 - Google refresh token 依使用者連線加密保存，金鑰與資料庫分開管理。解除連線時撤銷授權、清除憑證並停止同步；刪除帳號時一併清除其連線與私人資料。開發範例與測試使用虛構資料。
 
-## 部署與日常維運
+## K3s 部署與日常維運
 
-- 正式環境以同一網域提供 Vite 靜態檔和 FastAPI 的 `/api`，搭配獨立持久化的託管 PostgreSQL。本機可用 Docker Compose 啟動 PostgreSQL。服務透過環境設定取得資料庫連線與密鑰。
-- 發版時在測試環境驗證 Alembic migration，再由單一發布步驟執行。啟用資料庫自動備份，定期實際還原至隔離環境，確認帳號、設定與任務估計可讀取。[PostgreSQL 備份與還原](https://www.postgresql.org/docs/current/backup.html)
+正式服務網址為 `https://scope.wowkfccc.link`。Weekscope repo 負責程式、測試、Alembic migrations、容器建置與發布。正式環境的 manifests 由平台 repo 管理。映像 digest、資源需求與 PostgreSQL 供應商在上線前確認。[平台服務接入指南](https://github.com/Charlene-HSU/gitops-kubernetes-platform/blob/main/docs/service-onboarding.md)
+
+| 項目 | 實作約定 |
+| --- | --- |
+| 映像與執行 | 初版建議產生一個多階段 OCI 映像：建置 Vite，將靜態檔與 FastAPI 一起打包，由同一 HTTP 服務提供網站和 `/api`。SPA 的頁面重載回到前端入口，未知的 `/api/*` 保留 API 的 404。CI 通過檢查後發布至 GHCR，記錄來源 commit、節點相容架構與 digest；平台以 digest 部署。 |
+| 平台登錄 | 在平台 repo 的 `apps/weekscope/` 維護 Kustomization、Namespace、Deployment、Service、Ingress 和服務說明；由 `applications/app-weekscope.yaml` 註冊。沿用既有 Application wave 1、Namespace wave -1、`selfHeal: true` 與 `prune: false`。Pod 使用非 root 身分，Service 的具名 HTTP port 與容器、探針一致。 |
+| 公開入口 | 在平台的 `components/hostnames/` 加入 `weekscope: scope.wowkfccc.link` 與同名 Ingress 的 replacement，並在既有 Cloudflare Tunnel 登記 `scope.wowkfccc.link`。使用者經 HTTPS 抵達 Cloudflare，Tunnel 將流量送往 Traefik，再依 Host 路由到 Weekscope Service。[平台 hostname 約定](https://github.com/Charlene-HSU/gitops-kubernetes-platform/blob/main/components/hostnames/README.md) |
+| 設定與密鑰 | 公開 origin 與一般設定用 ConfigMap。資料庫連線、OAuth client secrets、Google token 加密金鑰等透過平台的 strict-scope Sealed Secrets 注入；文件只列 key 名稱。依平台慣例將密文綁定到最終 namespace 與 Secret 名稱。使用環境變數的 Pod 在密鑰輪替後滾動更新。[平台密鑰流程](https://github.com/Charlene-HSU/gitops-kubernetes-platform/blob/main/docs/secrets.md) |
+| 資料與健康檢查 | 正式資料放在 Pod 生命週期之外的託管 PostgreSQL，本機開發可用 Docker Compose。提供 `/health/live` 檢查程序，`/health/ready` 檢查能否用資料庫服務請求。Google／GitHub 暫時故障時，在登入或同步流程呈現可重試狀態，維持既有 session 可用。 |
+
+- 發版前在測試資料庫驗證從上一版升級。正式 migration 由使用同一映像的單一 Kubernetes Job 執行，在 Secret 就緒後啟動，成功才滾動更新 Deployment。結構變更需能與滾動更新期間的新舊版共存。回退應用時，以 Git revert 恢復前一個相容的 digest；資料庫復原另按已演練的程序處理。
+- 啟用資料庫自動備份並保護解密所需金鑰。定期還原至隔離環境，確認登入身分、工作區設定與任務估計可讀取，記錄實際可恢復時間點與還原耗時。[PostgreSQL 備份與還原](https://www.postgresql.org/docs/current/backup.html)
+- 上線檢查分兩處執行。Weekscope CI 驗證前後端、migration 與映像啟動；修改平台 manifests 時，在**平台 repo 根目錄**執行 `python3 scripts/validate.py`、`python3 -m unittest discover -s tests -v` 和 `python3 scripts/validate.py --render`。部署後從外網實測首頁、兩種登入回呼及同站 API，記錄驗證過的 revision 與 digest。
 - 提供健康檢查，監測 API 錯誤率與同步失敗。記錄請求識別碼、結果與耗時，避免記錄憑證、任務內容及私人行程。公開註冊前，依實際申請的 Google scopes 確認正式同意畫面、隱私權政策與授權審查要求。[Google 公開應用程式授權審查](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification)
 
 ## 排程與 What-if
@@ -43,11 +70,11 @@ Weekscope 是面向大眾、持續營運的個人排程服務。功能優先順�
 
 | 順序 | 交付與驗收 |
 | --- | --- |
-| 1. 帳號與持久化 | 在空的 PostgreSQL 套用 migration。兩個帳號可分別登入、保存自己的時段，重啟後仍能取回。未登入時私人 API 回傳 401；即使知道另一帳號的資源 ID，也無法讀取、修改或用於試算。登出後舊 session 即失效。 |
+| 1. 帳號與持久化 | 從空的 PostgreSQL 套用 migration。分別用 Google 和隱藏 email 的 GitHub 身分登入；各自的設定在重啟後仍可取回。同 email 不會自動合併；主動綁定可用任一方式回到原工作區。另驗證取消授權、重放回呼、身分已綁定與移除最後登入方式。私人 API 對訪客回 401，跨帳號讀寫及試算均拒絕。登出後舊 session 失效。 |
 | 2. 排程核心 | 用虛構的一週資料與 pytest 驗證重疊行程、任務共用空檔、缺工時和跨週期限。固定快照重跑應得到相同結果。 |
-| 3. 資料讀取與設定 | 兩位使用者各自授權、選擇行事曆、補上工時及期限。重複同步保留估計且沒有重複任務；其中一人解除連線後，另一人仍能同步。 |
+| 3. 資料讀取與設定 | 以 GitHub 登入、連接 Google、選擇行事曆、補上工時及期限；下次用 GitHub 登入仍可取回。重複同步保留估計且沒有重複任務；解除 Google 資料連線後仍能用 GitHub 登入，另一位使用者也仍能同步。 |
 | 4. 個人週視圖 | 看得到今天先做的任務、建議時段與截止前的缺口。在前端建立型別、ESLint、Prettier 檢查（`pnpm check`）、Vitest（`pnpm test`）與 Vite 建置（`pnpm build`）。 |
 | 5. What-if | 設定一件週五截止的 5 小時任務，原本週三、四、五各排 2、2、1 小時。停用週四後，若週五截止前尚有 2 小時空檔，應顯示移動時段；若已滿，應顯示缺 2 小時。結束模擬可回到原排程。 |
-| 6. 公開營運 | 在測試環境走完登入、授權、同步、試算、登出及刪除帳號，演練一次從備份還原，並確認健康檢查能反映服務狀態。 |
+| 6. 公開營運 | 在測試環境走完授權、同步、試算、登出及刪除帳號，演練一次備份還原與相容版本回退。正式 K3s rollout 後，從外網開啟 `https://scope.wowkfccc.link`，驗證兩種登入、資料隔離及 Pod 重建後的設定持久性。 |
 
 後續加入本地或第三方語言模型時，讓模型把句子轉成既有的模擬請求，讓使用者確認後送出。推出小組協作時，另行定義成員同意分享的工時、進度及角色權限。任務相依、連續工時或跨人分配成為需求時，再評估 OR-Tools CP-SAT。
