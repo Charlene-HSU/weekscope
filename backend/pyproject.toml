@@ -1,0 +1,30 @@
+[project]
+name = "weekscope"
+version = "0.1.0"
+description = "Private weekly scheduling and simulations"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "alembic>=1.16,<2",
+    "cryptography>=45",
+    "fastapi>=0.116,<1",
+    "httpx>=0.28,<1",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.11,<3",
+    "pyjwt[crypto]>=2.10,<3",
+    "sqlalchemy>=2.0.41,<3",
+    "uvicorn>=0.35,<1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.4,<10", "ruff>=0.12,<1"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
