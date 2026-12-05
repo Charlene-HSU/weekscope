@@ -1,0 +1,129 @@
+name: Weekscope
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: weekscope
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: weekscope
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql+psycopg://weekscope:ci-only@localhost/weekscope
+      TEST_DATABASE_URL: postgresql+psycopg://weekscope:ci-only@localhost/weekscope
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.6"
+      - run: uv sync --python 3.12 --frozen
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen ruff format --check .
+      - run: uv run --frozen alembic upgrade 0001_accounts
+      - run: uv run --frozen alembic upgrade head
+      - run: uv run --frozen alembic check
+      - run: uv run --frozen pytest
+      - name: Generate OpenAPI
+        run: uv run --frozen python -c 'import json; from weekscope.main import app; print(json.dumps(app.openapi(), indent=2))' > openapi.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openapi
+          path: backend/openapi.json
+
+  image:
+    runs-on: ubuntu-latest
+    needs: [frontend, backend]
+    services:
+      database:
+        image: postgres:18
+        env:
+          POSTGRES_DB: weekscope
+          POSTGRES_USER: weekscope
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://weekscope:ci-only@127.0.0.1/weekscope
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t weekscope:test .
+      - run: docker run --rm --network host -e DATABASE_URL weekscope:test alembic upgrade head
+      - run: docker run -d --name weekscope --network host -e DATABASE_URL weekscope:test
+      - name: Verify the packaged service
+        run: |
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8000/health/ready
+          curl -fsS http://localhost:8000/health/live
+          curl -fsS http://localhost:8000/settings | grep -i '<title>Weekscope'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/missing)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/session)" = 401
+          test "$(docker exec weekscope id -u)" = 10001
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested revision
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ghcr.io/charlene-hsu/weekscope:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record the deployment contract
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          echo "Revision \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Image \`ghcr.io/charlene-hsu/weekscope@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Architectures \`linux/amd64\` and \`linux/arm64\`" >> "$GITHUB_STEP_SUMMARY"
