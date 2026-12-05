@@ -5,11 +5,11 @@ import { LocalTimeInput } from "@/components/ui/local-time";
 import { SectionShell } from "@/components/layout/section-shell";
 import { Button } from "@/components/ui/button";
 import { Failure, Feedback, Input, Loading, Modal } from "@/components/ui/shared";
-import { copy, duration, message } from "@/content/en";
-import { api, errorText } from "@/lib/api";
+import { message, useContent, type MessageKey } from "@/content";
+import { api, errorKey } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useResource } from "@/lib/resource";
-import { dateLabel, localTime, instant } from "@/lib/time";
+import { localTime, instant } from "@/lib/time";
 import type { Settings, Task } from "@/lib/models";
 
 function EditTask({
@@ -23,22 +23,23 @@ function EditTask({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { copy } = useContent();
   const { session } = useSession();
   const [name, setName] = useState(task?.title ?? ""),
     [effort, setEffort] = useState(String(task?.remaining_minutes ?? "")),
     [deadline, setDeadline] = useState(localTime(task?.deadline ?? null, timezone));
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState<MessageKey>();
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
     const at = deadline.local ? instant(deadline.local, timezone, deadline.offset) : null;
     if (deadline.local && !at) {
-      setError(copy.invalidTime);
+      setError("invalidTime");
       return;
     }
     if (!task && !name.trim()) {
-      setError(copy.invalid);
+      setError("invalid");
       return;
     }
     const remaining = effort === "" ? null : Number(effort);
@@ -53,7 +54,7 @@ function EditTask({
     if (!task || remaining !== task.remaining_minutes) fields.remaining_minutes = remaining;
     if (!task || deadlineChanged) fields.deadline = at;
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       await api<Task>(task ? `/tasks/${task.id}` : "/tasks", {
         method: task ? "PATCH" : "POST",
@@ -62,7 +63,7 @@ function EditTask({
       });
       onSaved();
     } catch (e) {
-      setError(errorText(e));
+      setError(errorKey(e));
     } finally {
       setBusy(false);
     }
@@ -107,7 +108,7 @@ function EditTask({
           onChange={setDeadline}
         />
         <p className="text-body text-gray">{message(copy.weekIn, { zone: timezone })}</p>
-        {error && <Feedback alert>{error}</Feedback>}
+        {error && <Feedback alert>{copy[error]}</Feedback>}
         <div className="form-actions">
           <Button disabled={busy} onClick={onClose}>
             {copy.cancel}
@@ -121,6 +122,7 @@ function EditTask({
   );
 }
 function Tasks() {
+  const { copy, duration, dateLabel } = useContent();
   const { session } = useSession();
   const [editing, setEditing] = useState<Task | null | undefined>(undefined),
     [saved, setSaved] = useState(false);

@@ -1,0 +1,160 @@
+name: Weekscope
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: weekscope
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: weekscope
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql+psycopg://weekscope:ci-only@localhost/weekscope
+      TEST_DATABASE_URL: postgresql+psycopg://weekscope:ci-only@localhost/weekscope
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.6"
+      - run: uv sync --python 3.12 --frozen
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen ruff format --check .
+      - run: uv run --frozen alembic upgrade 0001_accounts
+      - run: uv run --frozen alembic upgrade head
+      - run: uv run --frozen alembic check
+      - run: uv run --frozen pytest
+      - name: Generate OpenAPI
+        run: uv run --frozen python -c 'import json; from weekscope.main import app; print(json.dumps(app.openapi(), indent=2))' > openapi.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openapi
+          path: backend/openapi.json
+
+  image:
+    name: Verify linux/${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    needs: [frontend, backend]
+    services:
+      database:
+        image: postgres:18
+        env:
+          POSTGRES_DB: weekscope
+          POSTGRES_USER: weekscope
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      ARCH: ${{ matrix.arch }}
+      DATABASE_URL: postgresql+psycopg://weekscope:ci-only@127.0.0.1/weekscope
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the native image
+        run: |
+          docker build --platform "linux/$ARCH" -t "weekscope:$ARCH" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          test "$(docker image inspect --format '{{.Architecture}}' "weekscope:$ARCH")" = "$ARCH"
+      - run: docker run --rm --network host -e DATABASE_URL "weekscope:$ARCH" alembic upgrade head
+      - run: docker run -d --name weekscope --network host -e DATABASE_URL "weekscope:$ARCH"
+      - name: Verify the packaged service
+        run: |
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://localhost:8000/health/ready
+          curl -fsS http://localhost:8000/health/live
+          curl -fsS http://localhost:8000/settings | grep -i '<title>Weekscope'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/missing)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/session)" = 401
+          test "$(docker exec weekscope id -u)" = 10001
+
+      - name: Save the verified release image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save -o "$RUNNER_TEMP/weekscope-$ARCH.tar" "weekscope:$ARCH"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/weekscope-${{ matrix.arch }}.tar
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/charlene-hsu/weekscope
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested images by digest
+        shell: bash
+        run: |
+          references=()
+          for arch in amd64 arm64; do
+            docker load -i "images/weekscope-$arch.tar"
+            tag="$IMAGE:sha-$GITHUB_SHA-$arch"
+            docker tag "weekscope:$arch" "$tag"
+            docker push "$tag"
+            references+=("$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")")
+          done
+          docker buildx imagetools create --tag "$IMAGE:sha-$GITHUB_SHA" \
+            --metadata-file metadata.json "${references[@]}"
+          digest=$(jq -er '.["containerimage.descriptor"].digest' metadata.json)
+          {
+            echo "Revision \`$GITHUB_SHA\`"
+            echo "Image \`$IMAGE@$digest\`"
+            echo "Architectures \`linux/amd64\` and \`linux/arm64\`"
+          } >> "$GITHUB_STEP_SUMMARY"

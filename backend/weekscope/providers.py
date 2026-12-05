@@ -2,8 +2,10 @@
 
 import base64
 import hashlib
+import json
 import secrets
 from functools import lru_cache
+from time import time
 from urllib.parse import urlencode
 
 import httpx
@@ -26,6 +28,14 @@ DATA_SCOPES = (
 
 class ProviderError(Exception):
     """Safe error boundary around credentials, responses, and provider URLs."""
+
+
+class RecentSignInRequired(ProviderError):
+    """The current Google identity must sign in again before adding another method."""
+
+
+class MissingAuthenticationTime(ProviderError):
+    """The Google sign-in project has not supplied a signed session age claim."""
 
 
 def callback_url(provider: str, data: bool):
@@ -66,10 +76,10 @@ def authorization(flow: OAuthFlow, state: str):
         params.update(scope=" ".join(DATA_SCOPES) if data else "openid", nonce=flow.nonce)
         if data:
             params.update(access_type="offline", prompt="consent select_account")
-        elif flow.purpose != "signin":
-            params.update(
-                prompt="select_account", max_age="0" if flow.purpose == "reauth" else "3600"
-            )
+        elif flow.purpose in {"reauth", "link"}:
+            params["prompt"] = "select_account"
+            if flow.purpose == "reauth":
+                params["claims"] = json.dumps({"id_token": {"auth_time": {"essential": True}}})
         return GOOGLE_AUTH + "?" + urlencode(params)
     params["scope"] = ""
     if flow.purpose != "signin":
@@ -108,7 +118,7 @@ def signing_keys():
     return jwt.PyJWKClient("https://www.googleapis.com/oauth2/v3/certs", timeout=8)
 
 
-def google_subject(token: str, audience: str, nonce: str):
+def google_subject(token: str, audience: str, nonce: str, *, require_recent=False):
     try:
         key = signing_keys().get_signing_key_from_jwt(token).key
         claims = jwt.decode(
@@ -125,6 +135,14 @@ def google_subject(token: str, audience: str, nonce: str):
             raise ProviderError()
         if not isinstance(claims["sub"], str) or not 0 < len(claims["sub"]) <= 255:
             raise ProviderError()
+        if require_recent:
+            auth_time = claims.get("auth_time")
+            if type(auth_time) not in {int, float}:
+                raise MissingAuthenticationTime()
+            # Google's signed session age refers to the browser's login at Google.
+            # The ID token issuance time merely dates this particular OAuth response.
+            if not -30 <= time() - auth_time <= 600:
+                raise RecentSignInRequired()
         return claims["sub"]
     except (jwt.PyJWTError, TypeError, ValueError) as exc:
         raise ProviderError() from exc
@@ -133,7 +151,12 @@ def google_subject(token: str, audience: str, nonce: str):
 def identity(flow: OAuthFlow, code: str) -> str:
     tokens = exchange(flow, code)
     if flow.provider == "google":
-        return google_subject(tokens.get("id_token", ""), get_config().google_client_id, flow.nonce)
+        return google_subject(
+            tokens.get("id_token", ""),
+            get_config().google_client_id,
+            flow.nonce,
+            require_recent=flow.purpose == "reauth",
+        )
     try:
         response = httpx.get(
             "https://api.github.com/user",

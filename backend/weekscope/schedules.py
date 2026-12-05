@@ -60,7 +60,17 @@ class SimulationView(BaseModel):
     changes: list[ChangeResult]
 
 
-@router.post("/schedules", response_model=ScheduleView, status_code=201)
+def consistent_inputs(db: Db):
+    # Runs before session lookup, so the settings, calendars and tasks share one MVCC snapshot.
+    db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+
+@router.post(
+    "/schedules",
+    response_model=ScheduleView,
+    status_code=201,
+    dependencies=[Depends(consistent_inputs)],
+)
 def create_snapshot(body: WeekRequest, db: Db, session: Workspace):
     now = datetime.now(UTC)
     user = session.user
@@ -89,13 +99,15 @@ def create_snapshot(body: WeekRequest, db: Db, session: Workspace):
     snapshot = ScheduleSnapshot(
         user_id=user.id, created_at=now, inputs=inputs.model_dump(mode="json")
     )
+    db.add(snapshot)
+    db.commit()
+    # Prune under the default isolation level so concurrent requests can clean up safely.
     db.execute(
         delete(ScheduleSnapshot).where(
             ScheduleSnapshot.user_id == user.id,
             ScheduleSnapshot.created_at < now - timedelta(days=14),
         )
     )
-    db.add(snapshot)
     db.commit()
     return ScheduleView(snapshot_id=snapshot.id, **plan(inputs).model_dump())
 

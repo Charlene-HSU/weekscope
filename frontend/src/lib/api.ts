@@ -1,4 +1,4 @@
-import { copy } from "@/content/en";
+import type { MessageKey } from "@/content";
 export class HttpError extends Error {
   constructor(readonly status: number) {
     super(String(status));
@@ -32,19 +32,15 @@ export async function api<T>(
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
 }
 
-export function errorText(error: unknown) {
-  if (error instanceof HttpError)
-    return (
-      (
-        {
-          403: copy.denied,
-          404: copy.missing,
-          409: copy.conflict,
-          422: copy.invalid,
-          502: copy.unavailable,
-          503: copy.unavailable,
-        } as Record<number, string>
-      )[error.status] ?? copy.offline
-    );
-  return copy.offline;
+const errors: Record<number, MessageKey> = {
+  403: "denied",
+  404: "missing",
+  409: "conflict",
+  422: "invalid",
+  502: "unavailable",
+  503: "unavailable",
+};
+
+export function errorKey(error: unknown): MessageKey {
+  return error instanceof HttpError ? (errors[error.status] ?? "offline") : "offline";
 }

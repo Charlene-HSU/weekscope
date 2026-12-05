@@ -31,6 +31,7 @@ class GoogleConnection(Base):
         UniqueConstraint("user_id", "id"),
         UniqueConstraint("user_id", "subject"),
         Index("uq_google_active_user", "user_id", unique=True, postgresql_where=text("active")),
+        Index("uq_google_active_subject", "subject", unique=True, postgresql_where=text("active")),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)

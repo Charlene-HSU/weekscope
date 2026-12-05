@@ -1,4 +1,4 @@
-import { copy, message } from "@/content/en";
+import { message, useContent } from "@/content";
 import { possibleTimes } from "@/lib/time";
 import { Input } from "./shared";
 
@@ -19,6 +19,7 @@ export function LocalTimeInput({
   onChange: (v: LocalTime) => void;
   required?: boolean;
 }) {
+  const { copy, locale } = useContent();
   const times = possibleTimes(value.local, zone);
   return (
     <>
@@ -45,7 +46,7 @@ export function LocalTimeInput({
             <option value="">{copy.chooseOffset}</option>
             {times.map((time) => (
               <option key={time.offset} value={time.offset}>
-                {time.toFormat("ZZZZ (ZZ)")}
+                {time.setLocale(locale).toFormat("ZZZZ (ZZ)")}
               </option>
             ))}
           </select>

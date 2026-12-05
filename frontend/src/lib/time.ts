@@ -1,9 +1,8 @@
 import { DateTime, IANAZone } from "luxon";
 import type { Schedule, Slot } from "./models";
-const locale = "en-US";
 
 export function inZone(value: string, zone: string) {
-  return DateTime.fromISO(value, { zone, locale });
+  return DateTime.fromISO(value, { zone, locale: "en-US" });
 }
 export function localInput(value: string, zone: string) {
   return inZone(value, zone).toFormat("yyyy-MM-dd'T'HH:mm");
@@ -34,10 +33,13 @@ export function dateLabel(
     day: "numeric",
     year: "numeric",
   },
+  locale = "en-US",
 ) {
-  return inZone(value, zone).toLocaleString(options);
+  return inZone(value, zone)
+    .setLocale(locale)
+    .toLocaleString(locale === "zh-TW" ? { ...options, hour12: false } : options);
 }
-export function slotLabel(slot: Slot, zone: string) {
+export function slotLabel(slot: Slot, zone: string, locale = "en-US") {
   const first = inZone(slot.start, zone),
     last = inZone(slot.end, zone);
   const dayOptions: Intl.DateTimeFormatOptions = {
@@ -45,7 +47,10 @@ export function slotLabel(slot: Slot, zone: string) {
     month: "short",
     day: "numeric",
   };
-  const lastDay = first.hasSame(last, "day") ? "" : dateLabel(slot.end, zone, dayOptions) + " ";
+  const clock = locale === "zh-TW" ? "HH:mm" : "h:mm a";
+  const lastDay = first.hasSame(last, "day")
+    ? ""
+    : dateLabel(slot.end, zone, dayOptions, locale) + " ";
   const offset =
     first.offset === last.offset &&
     first.getPossibleOffsets().length === 1 &&
@@ -53,12 +58,12 @@ export function slotLabel(slot: Slot, zone: string) {
       ? ""
       : " ZZZZ";
   return (
-    dateLabel(slot.start, zone, dayOptions) +
+    dateLabel(slot.start, zone, dayOptions, locale) +
     " · " +
-    first.toFormat("h:mm a" + offset) +
+    first.setLocale(locale).toFormat(clock + offset) +
     " – " +
     lastDay +
-    last.toFormat("h:mm a" + offset)
+    last.setLocale(locale).toFormat(clock + offset)
   );
 }
 export function weekStart(zone: string, now: DateTime = DateTime.now()) {

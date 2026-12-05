@@ -1,4 +1,6 @@
-export const copy = {
+export const en = {
+  language: "English",
+  switchLanguage: "Switch to English",
   brand: "Weekscope",
   home: "Weekscope home",
   menu: "Menu",
@@ -127,6 +129,9 @@ export const copy = {
   disconnect: "Disconnect Google",
   reconnect: "Reconnect Google",
   calendars: "Calendars to include",
+  calendarsRemoved:
+    "A previously selected calendar is no longer available. Save the calendars shown here, then sync again.",
+  synced: "Sync complete.",
   saveCalendars: "Save calendars",
   noCalendars: "No calendars are available.",
   connected: "Connected",
@@ -139,6 +144,7 @@ export const copy = {
   link: "Link {provider}",
   unlink: "Unlink {provider}",
   current: "Current sign-in method",
+  unlinkCurrent: "To remove this method, sign out and sign in with {provider}.",
   identityHelp:
     "To add a sign-in method, first verify your current identity, then verify the new provider.",
   session: "Account",
@@ -156,40 +162,11 @@ export const copy = {
   authExpired: "The authorization request expired. Start again.",
   authMismatch: "The sign-in identity differs from the one used for this session.",
   authOwned: "This identity is already linked to another account.",
+  connectionInUse:
+    "This Google account is already connected to another workspace. Disconnect it there first.",
+  reauthRequired: "Sign in to Google again in this browser, then retry linking.",
+  reauthUnavailable: "Google could not verify a recent sign-in. Contact the Weekscope operator.",
   authUnknown: "Authorization failed. Please try again.",
 } as const;
-export const providerNames = { google: "Google", github: "GitHub" };
-export const weekdays = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-] as const;
-export function message(template: string, values: Record<string, string | number>) {
-  return template.replace(/\{(\w+)\}/g, (whole, key: string) => String(values[key] ?? whole));
-}
-export function duration(minutes: number) {
-  const hours = Math.floor(minutes / 60),
-    remainder = minutes % 60;
-  return message(
-    !hours ? copy.durationMinutes : !remainder ? copy.durationHours : copy.durationMixed,
-    { hours, minutes: remainder },
-  );
-}
-export function authMessage(code: string | null) {
-  if (!code) return null;
-  return (
-    (
-      {
-        cancelled: copy.authCancelled,
-        expired_flow: copy.authExpired,
-        provider_unavailable: copy.unavailable,
-        identity_mismatch: copy.authMismatch,
-        identity_in_use: copy.authOwned,
-      } as Record<string, string>
-    )[code] ?? copy.authUnknown
-  );
-}
+
+export type Copy = Record<keyof typeof en, string>;

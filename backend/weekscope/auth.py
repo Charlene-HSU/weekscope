@@ -9,6 +9,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from . import providers
+from .connections import revoke_owned_connection
 from .db import get_db
 from .models import AuthIdentity, User, WebSession
 from .security import (
@@ -41,8 +42,10 @@ class RedirectTarget(BaseModel):
     url: str
 
 
-def error_redirect(reason: str, settings: bool = False):
-    return RedirectResponse(("/settings" if settings else "/") + "?auth_error=" + reason, 303)
+def error_redirect(reason: str, settings: bool = False, provider: str | None = None):
+    # On settings, name the sign-in method being linked so the error appears beside it.
+    query = "?auth_error=" + reason + ("&provider=" + provider if settings and provider else "")
+    return RedirectResponse(("/settings" if settings else "/") + query, 303)
 
 
 @router.get("/auth/{provider}/start", response_class=RedirectResponse)
@@ -86,12 +89,17 @@ def callback(
     if flow is None:
         return error_redirect("expired_flow")
     linking = flow.purpose != "signin"
+    target = (flow.next_provider or provider) if linking else None
     if error or not code:
-        return error_redirect("cancelled", linking)
+        return error_redirect("cancelled", linking, target)
     try:
         subject = providers.identity(flow, code)
+    except providers.RecentSignInRequired:
+        return error_redirect("reauth_required", True, target)
+    except providers.MissingAuthenticationTime:
+        return error_redirect("reauth_unavailable", True, target)
     except providers.ProviderError:
-        return error_redirect("provider_unavailable", linking)
+        return error_redirect("provider_unavailable", linking, target)
     identity_lock(db, provider, subject)
     existing = find_identity(db, provider, subject)
     if linking:
@@ -100,21 +108,22 @@ def callback(
             session is None
             or session.id != flow.session_id
             or owner_lock(db, session.user_id) is None
+            or session_for_request(db, request, lock=True) is None
         ):
-            return error_redirect("expired_flow", True)
+            return error_redirect("expired_flow", True, target)
         if flow.purpose == "reauth":
             if not existing or existing.id != session.identity_id:
-                return error_redirect("identity_mismatch", True)
+                return error_redirect("identity_mismatch", True, target)
             raw, next_flow = new_flow(db, flow.next_provider, "link", session=session)
             try:
                 destination = providers.authorization(next_flow, raw)
             except providers.ProviderError:
-                return error_redirect("provider_unavailable", True)
+                return error_redirect("provider_unavailable", True, target)
             db.commit()
             return RedirectResponse(destination, 303)
         if existing:
             if existing.user_id != session.user_id:
-                return error_redirect("identity_in_use", True)
+                return error_redirect("identity_in_use", True, target)
         else:
             linked = db.scalar(
                 select(AuthIdentity.id).where(
@@ -122,7 +131,7 @@ def callback(
                 )
             )
             if linked:
-                return error_redirect("already_linked", True)
+                return error_redirect("already_linked", True, target)
             db.add(AuthIdentity(user_id=session.user_id, provider=provider, subject=subject))
         db.commit()
         return RedirectResponse("/settings", 303)
@@ -188,6 +197,9 @@ def unlink(provider: Provider, db: Db, session: Workspace):
     identity = next((i for i in identities if i.provider == provider), None)
     if identity is None:
         raise HTTPException(404, "Sign-in method not found.")
+    if identity.id == session.identity_id:
+        # Removing it would cascade to this session and sign the user out without warning.
+        raise HTTPException(409, "Sign in with another method before removing this one.")
     db.delete(identity)
     db.commit()
     return Response(status_code=204)
@@ -206,6 +218,7 @@ def signout(db: Db, session: Workspace):
 def delete_account(db: Db, session: Workspace):
     user = owner_lock(db, session.user_id)
     if user is not None:
+        revoke_owned_connection(db, user.id)
         db.delete(user)
     db.commit()
     response = Response(status_code=204)

@@ -14,14 +14,15 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Failure, Feedback, IconButton, Loading } from "@/components/ui/shared";
 import { Scenario, Comparison } from "@/components/simulation";
 import { WeekGrid } from "@/components/week-grid";
-import { copy, duration, message } from "@/content/en";
+import { message, useContent, type MessageKey } from "@/content";
 import { api } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useResource } from "@/lib/resource";
-import { dateLabel, dayAfter, inZone, slotLabel, weekStart } from "@/lib/time";
+import { dayAfter, inZone, weekStart } from "@/lib/time";
 import type { Connection, Schedule, Slot, Simulation } from "@/lib/models";
 
 function Summary({ plan }: { plan: Schedule }) {
+  const { copy, duration, slotLabel } = useContent();
   const now = inZone(plan.calculated_at, plan.timezone),
     currentWeek = weekStart(plan.timezone, now) === plan.week_start;
   const first = plan.tasks
@@ -92,6 +93,7 @@ function Summary({ plan }: { plan: Schedule }) {
   );
 }
 function TaskOutcomes({ plan }: { plan: Schedule }) {
+  const { copy, duration, dateLabel } = useContent();
   if (!plan.tasks.length)
     return (
       <div className="panel">
@@ -161,8 +163,9 @@ function View({
   connection: Connection;
   onWeek: (week: string) => void;
   onReload: () => void;
-  onSync: (error: string) => void;
+  onSync: (error?: MessageKey) => void;
 }) {
+  const { copy, dateLabel } = useContent();
   const { session } = useSession();
   const [selection, setSelection] = useState<Slot | null | undefined>(undefined),
     [result, setResult] = useState<{ sim: Simulation; removed: Slot } | null>(null);
@@ -182,15 +185,21 @@ function View({
     setSyncing(true);
 
     try {
-      await api("/connections/google/sync", {
+      const synced = await api<Connection>("/connections/google/sync", {
         method: "POST",
         csrf: session.csrf_token,
         body: { week_start: baseline.week_start },
       });
-      onSync("");
+      onSync(
+        synced.status === "ready"
+          ? undefined
+          : synced.status === "reauthorize"
+            ? "reauthorize"
+            : "incomplete",
+      );
     } catch {
       // Re-read the snapshot even on failure: the attempted interval may now be unknown.
-      onSync(copy.incomplete);
+      onSync("incomplete");
     } finally {
       setSyncing(false);
     }
@@ -244,12 +253,15 @@ function View({
           )}
         </div>
       </div>
-      {(plan.unknown.length > 0 ||
-        connection.status === "incomplete" ||
-        connection.status === "reauthorize") && (
+      {connection.connected && !result && (
         <aside className="panel flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-body text-yellow">{copy.unknownWarning}</p>
+            {plan.unknown.length > 0 && (
+              <p className="text-body text-yellow">{copy.unknownWarning}</p>
+            )}
+            {connection.status === "reauthorize" && (
+              <p className="text-body text-yellow">{copy.reauthorize}</p>
+            )}
             <p className="mt-1 text-body text-gray">
               {connection.last_successful_sync
                 ? message(copy.lastSync, {
@@ -261,17 +273,16 @@ function View({
                 : copy.neverSync}
             </p>
           </div>
-          {connection.connected &&
-            (connection.status === "reauthorize" ? (
-              <Link className={buttonVariants()} to="/settings">
-                {copy.reconnect}
-              </Link>
-            ) : (
-              <Button disabled={syncing} onClick={() => void sync()}>
-                <RefreshCw className="size-4" aria-hidden />
-                {copy.syncWeek}
-              </Button>
-            ))}
+          {connection.status === "reauthorize" ? (
+            <Link className={buttonVariants()} to="/settings">
+              {copy.reconnect}
+            </Link>
+          ) : (
+            <Button disabled={syncing} onClick={() => void sync()}>
+              <RefreshCw className="size-4" aria-hidden />
+              {copy.syncWeek}
+            </Button>
+          )}
         </aside>
       )}
       {result ? (
@@ -296,9 +307,10 @@ function View({
   );
 }
 function Page() {
+  const { copy } = useContent();
   const { session } = useSession();
   const [week, setWeek] = useState<string>();
-  const [syncError, setSyncError] = useState("");
+  const [syncError, setSyncError] = useState<MessageKey>();
   const load = useCallback(
     (signal: AbortSignal) =>
       Promise.all([
@@ -315,7 +327,7 @@ function Page() {
   const { resource, reload } = useResource(load);
   return (
     <SectionShell title={copy.week}>
-      {syncError && <Feedback alert>{syncError}</Feedback>}
+      {syncError && <Feedback alert>{copy[syncError]}</Feedback>}
       {resource.state === "loading" ? (
         <Loading />
       ) : resource.state === "error" ? (
@@ -326,7 +338,7 @@ function Page() {
           baseline={resource.value[0]}
           connection={resource.value[1]}
           onWeek={(next) => {
-            setSyncError("");
+            setSyncError(undefined);
             setWeek(next);
           }}
           onSync={(error) => {

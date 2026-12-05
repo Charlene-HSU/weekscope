@@ -94,6 +94,7 @@ test("keyboard selects a session, compares before and after, then restores the b
   await workspace(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Weekly calendar" })).toBeVisible();
+  await expect(page.locator('header [aria-current="page"]')).toHaveCount(1);
   await tabTo(page, "button", "What if I lose time?");
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
@@ -177,4 +178,139 @@ test("editing effort preserves a previously stored deadline and calendar date", 
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("1 hr 30 min estimated")).toBeVisible();
   await expect(page.getByText(/Scheduled date: Wed, Jun 3, 2026/)).toBeVisible();
+});
+
+test("can remove a vanished calendar and sync the surviving selection", async ({ page }) => {
+  await workspace(page);
+  const connection = {
+    connected: true,
+    status: "ready",
+    last_successful_sync: "2026-06-01T03:00:00Z",
+    calendars: [
+      { id: "work", name: "Work calendar" },
+      { id: "lost", name: "Old calendar" },
+    ],
+    selected_calendar_ids: ["work", "lost"],
+  };
+  await page.route("**/api/settings", (route) =>
+    route.fulfill({ json: { timezone: "Asia/Taipei", working_hours: [] } }),
+  );
+  await page.route("**/api/connections/google", (route) => route.fulfill({ json: connection }));
+  await page.route("**/api/connections/google/sync", (route) => {
+    connection.calendars = connection.calendars.filter((calendar) => calendar.id === "work");
+    connection.status = connection.selected_calendar_ids.includes("lost") ? "incomplete" : "ready";
+    return route.fulfill({ json: connection });
+  });
+  await page.route("**/api/connections/google/calendars", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ calendar_ids: ["work"] });
+    connection.selected_calendar_ids = ["work"];
+    connection.status = "pending";
+    return route.fulfill({ json: connection });
+  });
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Sync current week" }).click();
+  await expect(page.getByRole("alert")).toContainText("Sync failed");
+  await expect(page.getByText("Changes saved.", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/previously selected calendar is no longer available/)).toBeVisible();
+  await page.getByRole("button", { name: "Save calendars" }).click();
+  await expect(page.getByText("Changes saved.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sync current week" }).click();
+  await expect(page.getByText("Sync complete.", { exact: true })).toBeVisible();
+});
+test("can refresh a fully covered displayed week and see a lost grant", async ({ page }) => {
+  await workspace(page);
+  const connection = {
+    connected: true,
+    status: "ready",
+    last_successful_sync: "2026-06-01T03:00:00Z",
+    calendars: [],
+    selected_calendar_ids: [],
+  };
+  await page.route("**/api/connections/google", (route) => route.fulfill({ json: connection }));
+  await page.route("**/api/connections/google/sync", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ week_start: plan.week_start });
+    connection.status = "reauthorize";
+    return route.fulfill({ json: connection });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sync this week" }).click();
+  await expect(page.getByRole("alert")).toContainText("grant needs to be renewed");
+  await expect(page.getByRole("link", { name: "Reconnect Google" })).toBeVisible();
+});
+
+test("provider callbacks explain conflicting connections and recent sign-in requirements in settings", async ({
+  page,
+}) => {
+  await workspace(page);
+  await page.route("**/api/settings", (route) =>
+    route.fulfill({ json: { timezone: "UTC", working_hours: [] } }),
+  );
+  for (const [query, expected] of [
+    [
+      "connection=in_use",
+      "This Google account is already connected to another workspace. Disconnect it there first.",
+    ],
+    ["auth_error=reauth_required", "Sign in to Google again in this browser, then retry linking."],
+    [
+      "auth_error=reauth_unavailable",
+      "Google could not verify a recent sign-in. Contact the Weekscope operator.",
+    ],
+  ]) {
+    await page.goto("/settings?" + query);
+    await expect(page.getByRole("alert")).toHaveText(expected);
+  }
+  await page.goto("/settings?auth_error=identity_in_use&provider=google");
+  const google = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: "Google" }) });
+  await expect(google.getByRole("alert")).toHaveText(
+    "This identity is already linked to another account.",
+  );
+  await expect(google.getByRole("button", { name: "Link Google" })).toBeVisible();
+});
+
+test("switching language preserves the simulated week and remembers the choice", async ({
+  page,
+}) => {
+  await workspace(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "切換為繁體中文" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-TW");
+  await expect(page.locator(".fc-col-header-cell").first()).toContainText("週一");
+  await page.getByRole("button", { name: "少一段時間會怎樣？", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("開始時間", { exact: true }).fill("2026-06-04T09:00");
+  await dialog.getByLabel("結束時間", { exact: true }).fill("2026-06-04T11:00");
+  await dialog.getByRole("button", { name: "開始模擬" }).click();
+  await expect(page.getByText("截止前所缺的時間增加了 2 小時。")).toBeVisible();
+  await page.getByRole("button", { name: "Switch to English" }).click();
+  await expect(page.getByText("The shortfall grew by 2 hr.")).toBeVisible();
+  await page.getByRole("button", { name: "切換為繁體中文" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "每週行事曆" })).toBeVisible();
+});
+
+test.describe("Traditional Chinese browser", () => {
+  test.use({ locale: "zh-TW", viewport: { width: 390, height: 844 } });
+  test("the mobile language menu preserves unsaved settings and translates existing errors", async ({
+    page,
+  }) => {
+    await workspace(page);
+    await page.route("**/api/settings", (route) =>
+      route.fulfill({ json: { timezone: "Asia/Taipei", working_hours: [] } }),
+    );
+    await page.goto("/settings?auth_error=identity_in_use&provider=google");
+    await expect(page.getByRole("alert")).toHaveText("這個身分已連結到另一個帳號。");
+    await page.getByRole("button", { name: "新增時段" }).click();
+    await page.getByLabel("開始", { exact: true }).fill("10:30");
+    await page.getByRole("button", { name: "選單" }).click();
+    await page.getByRole("menuitem", { name: "Switch to English" }).click();
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("10:30");
+    await expect(page.getByRole("alert")).toHaveText(
+      "This identity is already linked to another account.",
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  });
 });

@@ -24,8 +24,11 @@
   --color-black: #000000;
 
   /* Font families */
-  --font-sans: "Noto Sans TC", "Inter", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  /* Bundled faces first; named CJK system faces cover characters outside the TC subset. */
+  --font-sans:
+    "Noto Sans TC", "Inter", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC",
+    "Source Han Sans TC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans TC", ui-monospace, monospace;
 
   /* Typography scale (desktop defaults in rem; mobile overrides below 48rem) */
   --text-mega: 6rem; /* 96px */

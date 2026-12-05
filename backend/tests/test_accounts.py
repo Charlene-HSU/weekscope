@@ -58,6 +58,7 @@ def fictional_provider(monkeypatch):
             "sub": code,
             "email": "fictional@example.invalid",
             "nonce": flow.nonce,
+            "auth_time": int(now.timestamp()),
             "iat": now,
             "exp": now + timedelta(minutes=5),
         }
@@ -115,7 +116,11 @@ def test_signin_link_restart_cancellation_and_signout(client, fictional_provider
                 params={"state": state(second.headers["location"]), "code": subject},
             )
 
-        assert link_to(google_subject).headers["location"].endswith("identity_in_use")
+        assert (
+            link_to(google_subject)
+            .headers["location"]
+            .endswith("auth_error=identity_in_use&provider=google")
+        )
         assert csrf(other)["providers"] == ["google"] and csrf(client)["providers"] == ["github"]
         free = str(uuid4())
         assert link_to(free).headers["location"] == "/settings"
@@ -127,6 +132,8 @@ def test_signin_link_restart_cancellation_and_signout(client, fictional_provider
         signin(client, "google", free)
         assert csrf(client)["user_id"] == info["user_id"]
         assert client.get("/api/settings").json()["timezone"] == "Asia/Taipei"
+        assert client.delete("/api/auth/identities/google").status_code == 409
+        assert csrf(client)["providers"] == ["github", "google"]
         assert client.delete("/api/auth/identities/github").status_code == 204
         assert csrf(client)["providers"] == ["google"]
 
@@ -215,3 +222,72 @@ def test_oidc_validates_signature_issuer_audience_nonce_and_expiry(monkeypatch):
     ]:
         with pytest.raises(providers.ProviderError):
             providers.google_subject(invalid, "test", "nonce")
+
+
+def test_google_reauth_checks_signed_authentication_time(monkeypatch):
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    monkeypatch.setattr(
+        providers,
+        "signing_keys",
+        lambda: SimpleNamespace(
+            get_signing_key_from_jwt=lambda token: SimpleNamespace(key=private.public_key())
+        ),
+    )
+    now = datetime.now(UTC)
+    claims = {
+        "iss": "accounts.google.com",
+        "sub": "fiction",
+        "aud": "client",
+        "iat": now,
+        "nonce": "fresh",
+        "exp": now + timedelta(minutes=5),
+    }
+
+    def verify(extra):
+        return providers.google_subject(
+            jwt.encode({**claims, **extra}, private, algorithm="RS256"),
+            "client",
+            "fresh",
+            require_recent=True,
+        )
+
+    assert verify({"auth_time": int(now.timestamp())}) == "fiction"
+    with pytest.raises(providers.MissingAuthenticationTime):
+        verify({})
+    with pytest.raises(providers.RecentSignInRequired):
+        verify({"auth_time": int(now.timestamp()) - 700})
+
+
+def test_matching_public_emails_remain_separate_during_google_initiated_link(
+    client, database, fictional_provider, monkeypatch
+):
+    # Both public profiles carry the same address. Only provider subjects identify an account.
+    def matching_email(url, **kwargs):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "id": int(fictional_provider),
+                "login": "renamed-account",
+                "email": "fictional@example.invalid",
+            },
+        )
+
+    monkeypatch.setattr(providers.httpx, "get", matching_email)
+    google_id = str(uuid4())
+    signin(client, "google", google_id)
+    linked = csrf(client)
+    with TestClient(app, base_url="http://localhost:8000", follow_redirects=False) as second:
+        signin(second, "github", "code")
+        assert csrf(second)["user_id"] != linked["user_id"]
+    first = client.post("/api/auth/link/github").json()["url"]
+    retry = client.get(
+        "/api/auth/google/callback", params={"state": state(first), "code": google_id}
+    )
+    assert urlsplit(retry.headers["location"]).hostname == "github.com"
+    conflict = client.get(
+        "/api/auth/github/callback",
+        params={"state": state(retry.headers["location"]), "code": "fresh"},
+    )
+    assert conflict.headers["location"].endswith("identity_in_use&provider=github")
+    assert csrf(client)["providers"] == ["google"]
