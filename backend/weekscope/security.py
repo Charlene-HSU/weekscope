@@ -33,15 +33,14 @@ def cookie(response: Response, name: str, value: str, lifetime: timedelta):
     )
 
 
-def session_for_request(db: Session, request: Request) -> WebSession | None:
+def session_for_request(db: Session, request: Request, *, lock=False) -> WebSession | None:
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         return None
-    return db.scalar(
-        select(WebSession).where(
-            WebSession.id == digest(token), WebSession.expires_at > datetime.now(UTC)
-        )
+    query = select(WebSession).where(
+        WebSession.id == digest(token), WebSession.expires_at > datetime.now(UTC)
     )
+    return db.scalar(query.with_for_update(read=True) if lock else query)
 
 
 def require_session(request: Request, db: Annotated[Session, Depends(get_db)]) -> WebSession:

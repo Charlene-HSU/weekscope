@@ -215,3 +215,37 @@ def test_oidc_validates_signature_issuer_audience_nonce_and_expiry(monkeypatch):
     ]:
         with pytest.raises(providers.ProviderError):
             providers.google_subject(invalid, "test", "nonce")
+
+
+def test_google_reauth_checks_signed_authentication_time(monkeypatch):
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    monkeypatch.setattr(
+        providers,
+        "signing_keys",
+        lambda: SimpleNamespace(
+            get_signing_key_from_jwt=lambda token: SimpleNamespace(key=private.public_key())
+        ),
+    )
+    now = datetime.now(UTC)
+    claims = {
+        "iss": "accounts.google.com",
+        "sub": "fiction",
+        "aud": "client",
+        "iat": now,
+        "nonce": "fresh",
+        "exp": now + timedelta(minutes=5),
+    }
+
+    def verify(extra):
+        return providers.google_subject(
+            jwt.encode({**claims, **extra}, private, algorithm="RS256"),
+            "client",
+            "fresh",
+            require_recent=True,
+        )
+
+    assert verify({"auth_time": int(now.timestamp())}) == "fiction"
+    with pytest.raises(providers.MissingAuthenticationTime):
+        verify({})
+    with pytest.raises(providers.RecentSignInRequired):
+        verify({"auth_time": int(now.timestamp()) - 700})

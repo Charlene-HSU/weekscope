@@ -175,6 +175,14 @@ def test_google_grant_pages_sync_and_reconnection(authenticated, db, monkeypatch
         assert status["status"] == "incomplete" and status["last_successful_sync"] == last
         assert client.post("/api/schedules", json=body).json()["unknown"]
     failure.clear()
+    target = other.post("/api/connections/google/start").json()["url"]
+    raw = parse_qs(urlsplit(target).query)["state"][0]
+    assert (
+        other.get("/api/connections/google/callback", params={"state": raw, "code": "fixture"})
+        .headers["location"]
+        .endswith("in_use")
+    )
+    assert not other.get("/api/connections/google").json()["connected"]
     davis = str(uuid4())
     connect(other)
     assert other.post(sync, json=body).json()["status"] == "ready"
@@ -191,6 +199,7 @@ def test_google_grant_pages_sync_and_reconnection(authenticated, db, monkeypatch
     assert client.post(sync, json=body).json()["status"] == "ready"
     assert client.get("/api/tasks/" + task["id"]).json()["remaining_minutes"] == 50
     assert client.delete("/api/account").status_code == 204
+    assert revoked == [user.id, user.id]
     assert db.scalar(select(GoogleConnection).where(GoogleConnection.user_id == user.id)) is None
     assert db.get(User, other_user.id)
     assert ("/tasks/v1/lists/list-1/tasks", "tasks-next") in reads
@@ -208,3 +217,22 @@ def test_spa_health_and_private_api(client, tmp_path, monkeypatch):
     assert client.get("/api/tasks").status_code == 401
     assert client.post("/api/schedules", json={}).status_code == 401
     assert client.get("/api/connections/google").status_code == 401
+
+
+def test_account_deletion_retries_grant_revocation(authenticated, db, monkeypatch):
+    client, user = authenticated()
+    conn = GoogleConnection(id=uuid4(), user_id=user.id, subject=str(uuid4()))
+    conn.encrypted_token = google.protect(conn, "fictional-grant")
+    db.add(conn)
+    db.commit()
+
+    def temporary_outage(_):
+        raise providers.ProviderError()
+
+    monkeypatch.setattr(google, "revoke", temporary_outage)
+    assert client.delete("/api/account").status_code == 503
+    assert client.get("/api/session").status_code == 200
+    assert client.get("/api/connections/google").json()["connected"]
+    monkeypatch.setattr(google, "revoke", lambda conn: None)
+    assert client.delete("/api/account").status_code == 204
+    assert client.get("/api/session").status_code == 401

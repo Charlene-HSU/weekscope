@@ -37,6 +37,10 @@ Register each callback under the environment's public origin. Maintain separate 
 
 The dedicated Google data client should have its own Cloud project so revoking its grant is independent of the Google sign-in grant. Use the same Web origin for all frontend and API requests. The verified subject or numeric GitHub ID identifies the sign-in method. Linking requires a signed-in session followed by verification of both providers.
 
+Only one workspace can actively use a given Google data account. Disconnect it before moving it to another workspace. Disconnect and account deletion revoke the active data grant. If Google is temporarily unavailable, retry when the service returns.
+
+When Google is the current sign-in method, linking GitHub requires a signed Google authentication time within the last ten minutes. Enable **Session age claims** on the published and verified Google sign-in project. Users with an older Google session can sign in again at Google and restart linking. GitHub uses a fresh authorization code and verifies the selected numeric account ID. [Google session age setup](https://developers.google.com/identity/siwg/security-bundle#setup)
+
 ## Planning
 
 Settings use an IANA time zone and one or more same-day working intervals per weekday. A Google Tasks due date is displayed as a scheduled date. Enter the actual deadline and remaining effort in Tasks. Sync the desired week from the calendar. An unread or failed calendar window is marked unknown until a complete sync succeeds. Clearing a selection updates the calendars used on the next sync.
@@ -74,7 +78,7 @@ The public origin is `https://scope.wowkfccc.link`. The platform repository owns
 Set `PUBLIC_ORIGIN` in a ConfigMap. Use strict-scope Sealed Secrets for the database URL, each OAuth configuration's credentials and `TOKEN_ENCRYPTION_KEYS`. Keep the encryption keys backed up independently of database storage. During rotation, put the new key first in the comma-separated list and retain older keys until all stored grants have been re-encrypted or reconnected. Roll Pods after updating environment secrets.
 
 1. Confirm consent-screen branding, privacy policy, revocation instructions and verification for the selected Google scopes. Register the three production callbacks using the paths above.
-2. Test the preceding schema upgrade on a restored copy. Run a single Job with the application image and `alembic upgrade head` after the Secret is ready. Roll out after the Job succeeds. Use expand/contract migrations compatible with both running versions.
+2. Test the preceding schema upgrade on a restored copy. For pre-release databases on revision 0003, resolve any Google data subject active in multiple workspaces before adding the unique index in revision 0004. Retain imported estimates when disconnecting and reconnecting. Run a single Job with the application image and `alembic upgrade head` after the Secret is ready. Roll out after the Job succeeds. Use expand/contract migrations compatible with both running versions.
 3. Use `/health/live` for process liveness and `/health/ready` for database-backed readiness. Keep Uvicorn access logging disabled. Application logs contain route templates, request IDs, response status and duration. Monitor availability, API 5xx rates and Google sync outcomes.
 4. From the platform repository root run `python3 scripts/validate.py`, `python3 -m unittest discover -s tests -v` and `python3 scripts/validate.py --render`. Configure the existing Cloudflare Tunnel, verify both sign-in paths externally, and exercise account isolation, sync, simulations and settings persistence after Pod replacement.
 5. Enable provider backups and point-in-time recovery. Restore into an isolated environment with its matching protected keys. Check that sample identities, settings, estimates and grant ciphertext can be read, record the recovered timestamp and elapsed restore time, and keep outgoing sync disabled during the rehearsal.

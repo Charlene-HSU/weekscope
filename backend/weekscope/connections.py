@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -5,7 +6,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from . import google, providers
@@ -51,6 +52,14 @@ class SyncWeek(BaseModel):
 
 class Authorization(BaseModel):
     url: str
+
+
+def lock_google_grant(db: Session, subject: str):
+    # Google revocation applies to the subject and OAuth project across issued tokens.
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": "google-data:" + subject},
+    )
 
 
 def active(db, owner, lock=False):
@@ -125,13 +134,24 @@ def callback(db: Db, request: Request, state: str = "", code: str = "", error: s
         )
         if not set(providers.DATA_SCOPES[1:]).issubset(tokens.get("scope", "").split()):
             raise providers.ProviderError()
-        with google.client(tokens["access_token"]) as api:
-            calendars = google.calendars(api)
         authorized = session_for_request(db, request)
         if not authorized or authorized.id != flow.session_id:
             return redirect("failed")
         owner = authorized.user_id
-        db.scalar(select(User).where(User.id == owner).with_for_update())
+        if db.scalar(select(User).where(User.id == owner).with_for_update()) is None:
+            return redirect("failed")
+        if session_for_request(db, request, lock=True) is None:
+            return redirect("failed")
+        lock_google_grant(db, subject)
+        holder = db.scalar(
+            select(GoogleConnection.user_id).where(
+                GoogleConnection.subject == subject, GoogleConnection.active
+            )
+        )
+        if holder is not None and holder != owner:
+            return redirect("in_use")
+        with google.client(tokens["access_token"]) as api:
+            calendars = google.calendars(api)
         current = active(db, owner, lock=True)
         if current and current.subject != subject:
             return redirect("failed")
@@ -222,27 +242,29 @@ def sync(body: SyncWeek, db: Db, session: Workspace):
         import_tasks(db, conn, rows)
         conn.status, conn.last_successful_sync = "ready", datetime.now(UTC)
     db.commit()
+    logging.getLogger("uvicorn.error").info("google_sync outcome=%s", conn.status)
     return view(conn)
+
+
+def revoke_owned_connection(db: Session, owner: UUID):
+    # Caller holds the user lock; callback, disconnect and deletion take locks in the same order.
+    conn = active(db, owner, lock=True)
+    if conn is None:
+        return
+    lock_google_grant(db, conn.subject)
+    try:
+        google.revoke(conn)
+    except providers.ProviderError as exc:
+        raise HTTPException(503, "Google could not revoke access. Try again.") from exc
+    conn.active, conn.status, conn.encrypted_token, conn.calendars = False, "disconnected", None, []
+    db.execute(windows(conn))
 
 
 @router.delete("", status_code=204)
 def disconnect(db: Db, session: Workspace):
-    conn = active(db, session.user_id, lock=True)
-    if conn:
-        try:
-            google.revoke(conn)
-        except providers.ProviderError as exc:
-            raise HTTPException(
-                503, "Google could not revoke access. Try disconnecting again."
-            ) from exc
-        conn.active, conn.status, conn.encrypted_token, conn.calendars = (
-            False,
-            "disconnected",
-            None,
-            [],
-        )
-        db.execute(windows(conn))
-        db.commit()
+    db.scalar(select(User).where(User.id == session.user_id).with_for_update())
+    revoke_owned_connection(db, session.user_id)
+    db.commit()
     return Response(status_code=204)
 
 

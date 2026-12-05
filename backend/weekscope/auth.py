@@ -9,6 +9,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from . import providers
+from .connections import revoke_owned_connection
 from .db import get_db
 from .models import AuthIdentity, User, WebSession
 from .security import (
@@ -90,6 +91,10 @@ def callback(
         return error_redirect("cancelled", linking)
     try:
         subject = providers.identity(flow, code)
+    except providers.RecentSignInRequired:
+        return error_redirect("reauth_required", True)
+    except providers.MissingAuthenticationTime:
+        return error_redirect("reauth_unavailable", True)
     except providers.ProviderError:
         return error_redirect("provider_unavailable", linking)
     identity_lock(db, provider, subject)
@@ -100,6 +105,7 @@ def callback(
             session is None
             or session.id != flow.session_id
             or owner_lock(db, session.user_id) is None
+            or session_for_request(db, request, lock=True) is None
         ):
             return error_redirect("expired_flow", True)
         if flow.purpose == "reauth":
@@ -206,6 +212,7 @@ def signout(db: Db, session: Workspace):
 def delete_account(db: Db, session: Workspace):
     user = owner_lock(db, session.user_id)
     if user is not None:
+        revoke_owned_connection(db, user.id)
         db.delete(user)
     db.commit()
     response = Response(status_code=204)
