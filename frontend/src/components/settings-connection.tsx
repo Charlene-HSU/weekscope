@@ -2,26 +2,33 @@ import { useState } from "react";
 import { Link2, RefreshCw } from "lucide-react";
 import { Button } from "./ui/button";
 import { Feedback } from "./ui/shared";
-import { copy, message } from "@/content/en";
+import { copy, message, connectionMessage } from "@/content/en";
 import { api, errorText } from "@/lib/api";
 import type { Connection } from "@/lib/models";
 import { useSession } from "@/lib/session";
 import { dateLabel, weekStart } from "@/lib/time";
+function visibleSelection(connection: Connection) {
+  const available = new Set(connection.calendars.map((calendar) => calendar.id));
+  return connection.selected_calendar_ids.filter((id) => available.has(id));
+}
 export function GoogleData({ initial, timezone }: { initial: Connection; timezone: string }) {
   const { session } = useSession();
   const [data, setData] = useState(initial),
-    [selected, setSelected] = useState(initial.selected_calendar_ids);
+    [selected, setSelected] = useState(() => visibleSelection(initial));
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState("");
-  const callback = new URLSearchParams(location.search).get("connection");
+  const [callback, setCallback] = useState(() =>
+    new URLSearchParams(location.search).get("connection"),
+  );
   function apply(value: Connection) {
     setData(value);
-    setSelected(value.selected_calendar_ids);
+    setSelected(visibleSelection(value));
   }
   async function action(type: "connect" | "disconnect" | "sync" | "calendars") {
     if (busy) return;
     setBusy(true);
+    setCallback(null);
     setError("");
     setSaved("");
     const opts = { csrf: session.csrf_token };
@@ -37,13 +44,14 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
         await api("/connections/google", { ...opts, method: "DELETE" });
         apply(await api<Connection>("/connections/google"));
       } else if (type === "sync") {
-        apply(
-          await api<Connection>("/connections/google/sync", {
-            ...opts,
-            method: "POST",
-            body: { week_start: weekStart(timezone) },
-          }),
-        );
+        const result = await api<Connection>("/connections/google/sync", {
+          ...opts,
+          method: "POST",
+          body: { week_start: weekStart(timezone) },
+        });
+        apply(result);
+        if (result.status === "ready") setSaved(copy.synced);
+        return;
       } else {
         apply(
           await api<Connection>("/connections/google/calendars", {
@@ -80,6 +88,7 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
       <p className="mt-2 text-paragraph text-gray">{copy.connectHelp}</p>
       <div className="mt-4 flex flex-col gap-3">
         <p
+          role={data.status === "incomplete" || data.status === "reauthorize" ? "alert" : "status"}
           className={
             data.status === "ready"
               ? "font-mono text-body text-green"
@@ -91,13 +100,7 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
           {stateText}
         </p>
         {callback && (
-          <Feedback alert={callback !== "connected"}>
-            {callback === "connected"
-              ? copy.connectionSaved
-              : callback === "cancelled"
-                ? copy.connectionCancelled
-                : copy.connectionFailed}
-          </Feedback>
+          <Feedback alert={callback !== "connected"}>{connectionMessage(callback)}</Feedback>
         )}
         {data.connected && (
           <p className="font-mono text-body text-gray">
@@ -117,6 +120,9 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
         {data.connected && data.status !== "reauthorize" && (
           <fieldset className="rounded-md border border-rule p-4">
             <legend className="px-2 text-body font-bold">{copy.calendars}</legend>
+            {visibleSelection(data).length !== data.selected_calendar_ids.length && (
+              <p className="mb-3 text-body text-yellow">{copy.calendarsRemoved}</p>
+            )}
             <div className="mb-3 flex flex-col gap-2">
               {data.calendars.length ? (
                 data.calendars.map((cal) => (

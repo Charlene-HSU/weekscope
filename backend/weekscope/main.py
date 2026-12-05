@@ -5,6 +5,7 @@ from time import monotonic
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -70,18 +71,23 @@ def ready():
     return {"status": "ready"}
 
 
-@app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
-async def frontend(request: Request, path: str):
-    if path.split("/", 1)[0] in {"api", "health"}:
-        raise HTTPException(404)
+@app.exception_handler(StarletteHTTPException)
+async def frontend_or_error(request: Request, error: StarletteHTTPException):
+    path = request.url.path.lstrip("/")
+    if (
+        error.status_code != 404
+        or request.method not in {"GET", "HEAD"}
+        or path.split("/", 1)[0] in {"api", "health"}
+    ):
+        return await http_exception_handler(request, error)
     default = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     directory = Path(os.environ.get("FRONTEND_DIST", default))
     if not (directory / "index.html").is_file():
-        raise HTTPException(503, "Frontend assets have not been built.")
+        return JSONResponse({"detail": "Frontend assets have not been built."}, status_code=503)
     files = StaticFiles(directory=directory)
     try:
         return await files.get_response(path, request.scope)
     except StarletteHTTPException as exc:
         if exc.status_code != 404 or path.startswith("assets/") or "." in path.rsplit("/", 1)[-1]:
-            raise
+            return await http_exception_handler(request, exc)
     return FileResponse(directory / "index.html", headers={"Cache-Control": "no-cache"})

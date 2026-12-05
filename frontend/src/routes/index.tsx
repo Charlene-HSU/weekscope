@@ -182,12 +182,18 @@ function View({
     setSyncing(true);
 
     try {
-      await api("/connections/google/sync", {
+      const synced = await api<Connection>("/connections/google/sync", {
         method: "POST",
         csrf: session.csrf_token,
         body: { week_start: baseline.week_start },
       });
-      onSync("");
+      onSync(
+        synced.status === "ready"
+          ? ""
+          : synced.status === "reauthorize"
+            ? copy.reauthorize
+            : copy.incomplete,
+      );
     } catch {
       // Re-read the snapshot even on failure: the attempted interval may now be unknown.
       onSync(copy.incomplete);
@@ -244,12 +250,15 @@ function View({
           )}
         </div>
       </div>
-      {(plan.unknown.length > 0 ||
-        connection.status === "incomplete" ||
-        connection.status === "reauthorize") && (
+      {connection.connected && !result && (
         <aside className="panel flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-body text-yellow">{copy.unknownWarning}</p>
+            {plan.unknown.length > 0 && (
+              <p className="text-body text-yellow">{copy.unknownWarning}</p>
+            )}
+            {connection.status === "reauthorize" && (
+              <p className="text-body text-yellow">{copy.reauthorize}</p>
+            )}
             <p className="mt-1 text-body text-gray">
               {connection.last_successful_sync
                 ? message(copy.lastSync, {
@@ -261,17 +270,16 @@ function View({
                 : copy.neverSync}
             </p>
           </div>
-          {connection.connected &&
-            (connection.status === "reauthorize" ? (
-              <Link className={buttonVariants()} to="/settings">
-                {copy.reconnect}
-              </Link>
-            ) : (
-              <Button disabled={syncing} onClick={() => void sync()}>
-                <RefreshCw className="size-4" aria-hidden />
-                {copy.syncWeek}
-              </Button>
-            ))}
+          {connection.status === "reauthorize" ? (
+            <Link className={buttonVariants()} to="/settings">
+              {copy.reconnect}
+            </Link>
+          ) : (
+            <Button disabled={syncing} onClick={() => void sync()}>
+              <RefreshCw className="size-4" aria-hidden />
+              {copy.syncWeek}
+            </Button>
+          )}
         </aside>
       )}
       {result ? (
