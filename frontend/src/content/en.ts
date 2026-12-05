@@ -142,6 +142,7 @@ export const copy = {
   link: "Link {provider}",
   unlink: "Unlink {provider}",
   current: "Current sign-in method",
+  unlinkCurrent: "To remove this method, sign out and sign in with {provider}.",
   identityHelp:
     "To add a sign-in method, first verify your current identity, then verify the new provider.",
   session: "Account",

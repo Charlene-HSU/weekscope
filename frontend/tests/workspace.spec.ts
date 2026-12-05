@@ -94,6 +94,7 @@ test("keyboard selects a session, compares before and after, then restores the b
   await workspace(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Weekly calendar" })).toBeVisible();
+  await expect(page.locator('header [aria-current="page"]')).toHaveCount(1);
   await tabTo(page, "button", "What if I lose time?");
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
@@ -258,4 +259,12 @@ test("provider callbacks explain conflicting connections and recent sign-in requ
     await page.goto("/settings?" + query);
     await expect(page.getByRole("alert")).toHaveText(expected);
   }
+  await page.goto("/settings?auth_error=identity_in_use&provider=google");
+  const google = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: "Google" }) });
+  await expect(google.getByRole("alert")).toHaveText(
+    "This identity is already linked to another account.",
+  );
+  await expect(google.getByRole("button", { name: "Link Google" })).toBeVisible();
 });

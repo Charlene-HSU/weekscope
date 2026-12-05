@@ -116,7 +116,11 @@ def test_signin_link_restart_cancellation_and_signout(client, fictional_provider
                 params={"state": state(second.headers["location"]), "code": subject},
             )
 
-        assert link_to(google_subject).headers["location"].endswith("identity_in_use")
+        assert (
+            link_to(google_subject)
+            .headers["location"]
+            .endswith("auth_error=identity_in_use&provider=google")
+        )
         assert csrf(other)["providers"] == ["google"] and csrf(client)["providers"] == ["github"]
         free = str(uuid4())
         assert link_to(free).headers["location"] == "/settings"
@@ -128,6 +132,8 @@ def test_signin_link_restart_cancellation_and_signout(client, fictional_provider
         signin(client, "google", free)
         assert csrf(client)["user_id"] == info["user_id"]
         assert client.get("/api/settings").json()["timezone"] == "Asia/Taipei"
+        assert client.delete("/api/auth/identities/google").status_code == 409
+        assert csrf(client)["providers"] == ["github", "google"]
         assert client.delete("/api/auth/identities/github").status_code == 204
         assert csrf(client)["providers"] == ["google"]
 
@@ -283,5 +289,5 @@ def test_matching_public_emails_remain_separate_during_google_initiated_link(
         "/api/auth/github/callback",
         params={"state": state(retry.headers["location"]), "code": "fresh"},
     )
-    assert conflict.headers["location"].endswith("identity_in_use")
+    assert conflict.headers["location"].endswith("identity_in_use&provider=github")
     assert csrf(client)["providers"] == ["google"]

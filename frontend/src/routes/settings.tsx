@@ -11,12 +11,17 @@ import type { Connection, Provider, Settings } from "@/lib/models";
 import { useResource } from "@/lib/resource";
 import { useSession } from "@/lib/session";
 
+function initialError(): { provider: Provider | null; text: string } | null {
+  const params = new URLSearchParams(location.search);
+  const text = authMessage(params.get("auth_error"));
+  if (!text) return null;
+  const provider = params.get("provider");
+  return { provider: provider === "google" || provider === "github" ? provider : null, text };
+}
 function Methods() {
   const { session, refresh } = useSession();
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(
-      authMessage(new URLSearchParams(location.search).get("auth_error")),
-    );
+    [error, setError] = useState(initialError);
   async function change(provider: Provider, linked: boolean) {
     setBusy(true);
     setError(null);
@@ -32,7 +37,7 @@ function Methods() {
         location.assign(url);
       }
     } catch (e) {
-      setError(errorText(e));
+      setError({ provider, text: errorText(e) });
     } finally {
       setBusy(false);
     }
@@ -41,29 +46,42 @@ function Methods() {
     <section className="panel">
       <h2 className="panel-heading">{copy.signedIn}</h2>
       <p className="mt-2 text-paragraph text-gray">{copy.identityHelp}</p>
+      {error && !error.provider && (
+        <div className="mt-4">
+          <Feedback alert>{error.text}</Feedback>
+        </div>
+      )}
       <ul className="mt-4 divide-y divide-rule">
         {(["google", "github"] as const).map((provider) => {
-          const linked = session.providers.includes(provider);
+          const linked = session.providers.includes(provider),
+            current = session.current_provider === provider;
+          const other = session.providers.find((name) => name !== provider);
           return (
-            <li key={provider} className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <div>
-                <h3 className="font-bold">{providerNames[provider]}</h3>
-                {linked && (
+            <li key={provider} className="flex flex-col gap-2 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold">{providerNames[provider]}</h3>
+                  {linked && (
+                    <p className="text-body text-gray">{current ? copy.current : copy.linked}</p>
+                  )}
+                </div>
+                {!linked || (!current && session.providers.length > 1) ? (
+                  <Button disabled={busy} onClick={() => void change(provider, linked)}>
+                    {message(linked ? copy.unlink : copy.link, {
+                      provider: providerNames[provider],
+                    })}
+                  </Button>
+                ) : current && other ? (
                   <p className="text-body text-gray">
-                    {session.current_provider === provider ? copy.current : copy.linked}
+                    {message(copy.unlinkCurrent, { provider: providerNames[other] })}
                   </p>
-                )}
+                ) : null}
               </div>
-              {(!linked || session.providers.length > 1) && (
-                <Button disabled={busy} onClick={() => void change(provider, linked)}>
-                  {message(linked ? copy.unlink : copy.link, { provider: providerNames[provider] })}
-                </Button>
-              )}
+              {error?.provider === provider && <Feedback alert>{error.text}</Feedback>}
             </li>
           );
         })}
       </ul>
-      {error && <Feedback alert>{error}</Feedback>}
     </section>
   );
 }

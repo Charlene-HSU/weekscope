@@ -1,4 +1,5 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import type { MouseEvent } from "react";
 import { CalendarRange, ListChecks, Settings2, Menu } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -17,16 +18,25 @@ const links = [
   { to: "/settings", label: copy.settings, icon: Settings2 },
 ] as const;
 export function Nav({ signedIn }: { signedIn: boolean }) {
+  const navigate = useNavigate();
+  // The brand is a plain anchor: a router Link would also mark it aria-current="page" on "/",
+  // duplicating the Calendar link that identifies the current page.
+  function home(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
+    event.preventDefault();
+    void navigate({ to: "/" });
+  }
   return (
     <header className="fixed inset-x-0 top-0 z-40 px-6 pt-4">
       <a href="#main" className="skip-link">
         {copy.skip}
       </a>
       <div className="mx-auto flex h-control-lg max-w-content items-center justify-between gap-3 rounded-full border border-rule bg-black/35 px-4 backdrop-blur-md">
-        <Link
-          to="/"
+        <a
+          href="/"
+          onClick={home}
           aria-label={copy.home}
-          activeOptions={{ exact: true }}
           className={cn(
             buttonVariants({ variant: "ghost" }),
             "gap-2 rounded-full px-3 text-lead text-foreground",
@@ -34,7 +44,7 @@ export function Nav({ signedIn }: { signedIn: boolean }) {
         >
           <CalendarRange aria-hidden className="size-5 text-green" />
           {copy.brand}
-        </Link>
+        </a>
         {signedIn ? (
           <>
             <nav aria-label={copy.navigation} className="hidden gap-1 md:flex">
