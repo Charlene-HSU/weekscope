@@ -58,6 +58,7 @@ def fictional_provider(monkeypatch):
             "sub": code,
             "email": "fictional@example.invalid",
             "nonce": flow.nonce,
+            "auth_time": int(now.timestamp()),
             "iat": now,
             "exp": now + timedelta(minutes=5),
         }
@@ -249,3 +250,38 @@ def test_google_reauth_checks_signed_authentication_time(monkeypatch):
         verify({})
     with pytest.raises(providers.RecentSignInRequired):
         verify({"auth_time": int(now.timestamp()) - 700})
+
+
+def test_matching_public_emails_remain_separate_during_google_initiated_link(
+    client, database, fictional_provider, monkeypatch
+):
+    # Both public profiles carry the same address. Only provider subjects identify an account.
+    def matching_email(url, **kwargs):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "id": int(fictional_provider),
+                "login": "renamed-account",
+                "email": "fictional@example.invalid",
+            },
+        )
+
+    monkeypatch.setattr(providers.httpx, "get", matching_email)
+    google_id = str(uuid4())
+    signin(client, "google", google_id)
+    linked = csrf(client)
+    with TestClient(app, base_url="http://localhost:8000", follow_redirects=False) as second:
+        signin(second, "github", "code")
+        assert csrf(second)["user_id"] != linked["user_id"]
+    first = client.post("/api/auth/link/github").json()["url"]
+    retry = client.get(
+        "/api/auth/google/callback", params={"state": state(first), "code": google_id}
+    )
+    assert urlsplit(retry.headers["location"]).hostname == "github.com"
+    conflict = client.get(
+        "/api/auth/github/callback",
+        params={"state": state(retry.headers["location"]), "code": "fresh"},
+    )
+    assert conflict.headers["location"].endswith("identity_in_use")
+    assert csrf(client)["providers"] == ["google"]
