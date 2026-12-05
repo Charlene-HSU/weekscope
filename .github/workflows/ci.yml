@@ -142,17 +142,23 @@ jobs:
       - name: Publish the tested images by digest
         shell: bash
         run: |
+          set -euo pipefail
+          # Ask the registry for digests: RepoDigests can be empty for loaded
+          # images under the containerd image store, and imagetools metadata
+          # keys are not a stable interface.
+          registry_digest() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
           references=()
           for arch in amd64 arm64; do
             docker load -i "images/weekscope-$arch.tar"
             tag="$IMAGE:sha-$GITHUB_SHA-$arch"
             docker tag "weekscope:$arch" "$tag"
             docker push "$tag"
-            references+=("$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")")
+            references+=("$IMAGE@$(registry_digest "$tag")")
           done
-          docker buildx imagetools create --tag "$IMAGE:sha-$GITHUB_SHA" \
-            --metadata-file metadata.json "${references[@]}"
-          digest=$(jq -er '.["containerimage.descriptor"].digest' metadata.json)
+          docker buildx imagetools create --tag "$IMAGE:sha-$GITHUB_SHA" "${references[@]}"
+          digest=$(registry_digest "$IMAGE:sha-$GITHUB_SHA")
           {
             echo "Revision \`$GITHUB_SHA\`"
             echo "Image \`$IMAGE@$digest\`"
