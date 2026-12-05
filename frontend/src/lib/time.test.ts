@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { DateTime } from "luxon";
 import { dayAfter, instant, localInput, scenarioRequest, slotLabel, weekStart } from "./time";
 import type { Schedule } from "./models";
-import { duration, message } from "@/content/en";
+import { languages, message } from "@/content";
+const { duration } = languages["en-US"];
 const schedule: Schedule = {
   snapshot_id: "fictional-week",
   week_start: "2026-03-02",
@@ -63,4 +64,16 @@ it("inserts durations into complete named-placeholder messages", () => {
     "2 hr 5 min short before the deadline",
   );
   expect(duration(0)).toBe("0 min");
+});
+
+it("keeps named placeholders in the Traditional Chinese translation", () => {
+  const english = languages["en-US"].copy;
+  const chinese = languages["zh-TW"].copy;
+  const placeholders = (value: string) => (value.match(/\{\w+\}/g) ?? []).sort();
+  for (const key of Object.keys(english) as (keyof typeof english)[]) {
+    expect(placeholders(chinese[key]), key).toEqual(placeholders(english[key]));
+  }
+  const slot = { start: "2026-06-01T16:00:00Z", end: "2026-06-01T18:05:00Z" };
+  expect(languages["zh-TW"].slotLabel(slot, "Asia/Taipei")).toMatch(/週二.*00:00.*02:05/);
+  expect(languages["zh-TW"].duration(125)).toBe("2 小時 5 分鐘");
 });

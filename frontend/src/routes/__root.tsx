@@ -1,5 +1,5 @@
 import { createRootRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { SessionContext } from "@/lib/session";
 import { api, HttpError } from "@/lib/api";
 import type { Session } from "@/lib/models";
@@ -10,8 +10,9 @@ import { SignIn } from "@/components/sign-in";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Failure, Loading } from "@/components/ui/shared";
 import { buttonVariants } from "@/components/ui/button";
-import { copy } from "@/content/en";
+import { useContent, languages, LocaleContext, preferredLocale, type Locale } from "@/content";
 function NotFound() {
+  const { copy } = useContent();
   return (
     <SectionShell title={copy.notFound}>
       <p>{copy.notFoundBody}</p>
@@ -24,6 +25,20 @@ function NotFound() {
   );
 }
 function Root() {
+  const [locale, setLocale] = useState(preferredLocale);
+  const { copy } = languages[locale];
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+  function changeLanguage(next: Locale) {
+    setLocale(next);
+    try {
+      localStorage.setItem("weekscope.language", next);
+    } catch {
+      // Keep the choice in this tab if storage is disabled.
+    }
+  }
+
   const path = useLocation({ select: (loc) => loc.pathname });
   const load = useCallback(async (signal: AbortSignal) => {
     try {
@@ -49,28 +64,30 @@ function Root() {
   const session = resource.state === "ready" ? resource.value : null;
   const known = ["/", "/tasks", "/settings"].includes(path.replace(/\/$/, "") || "/");
   return (
-    <TooltipProvider>
-      <Nav signedIn={!!session} />
-      <main id="main" tabIndex={-1}>
-        {!known ? (
-          <NotFound />
-        ) : resource.state === "loading" ? (
-          <SectionShell title={copy.brand}>
-            <Loading />
-          </SectionShell>
-        ) : resource.state === "error" ? (
-          <SectionShell title={copy.brand}>
-            <Failure error={resource.error} retry={reload} />
-          </SectionShell>
-        ) : !session ? (
-          <SignIn />
-        ) : (
-          <SessionContext.Provider value={{ session, refresh: reload }} key={session.user_id}>
-            <Outlet />
-          </SessionContext.Provider>
-        )}
-      </main>
-    </TooltipProvider>
+    <LocaleContext.Provider value={locale}>
+      <TooltipProvider>
+        <Nav signedIn={!!session} changeLanguage={changeLanguage} />
+        <main id="main" tabIndex={-1}>
+          {!known ? (
+            <NotFound />
+          ) : resource.state === "loading" ? (
+            <SectionShell title={copy.brand}>
+              <Loading />
+            </SectionShell>
+          ) : resource.state === "error" ? (
+            <SectionShell title={copy.brand}>
+              <Failure error={resource.error} retry={reload} />
+            </SectionShell>
+          ) : !session ? (
+            <SignIn />
+          ) : (
+            <SessionContext.Provider value={{ session, refresh: reload }} key={session.user_id}>
+              <Outlet />
+            </SessionContext.Provider>
+          )}
+        </main>
+      </TooltipProvider>
+    </LocaleContext.Provider>
   );
 }
 export const Route = createRootRoute({ component: Root, notFoundComponent: NotFound });

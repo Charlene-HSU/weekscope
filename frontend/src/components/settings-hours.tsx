@@ -2,8 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "./ui/button";
 import { Feedback, IconButton, Input } from "./ui/shared";
-import { copy, weekdays } from "@/content/en";
-import { api, errorText } from "@/lib/api";
+import { useContent, type MessageKey } from "@/content";
+import { api, errorKey } from "@/lib/api";
 import type { Settings, WorkingHour } from "@/lib/models";
 import { useSession } from "@/lib/session";
 import { validZone } from "@/lib/time";
@@ -12,6 +12,7 @@ function validHours(rows: WorkingHour[]) {
   return rows.every((row) => row.start !== "" && row.end !== "" && row.start < row.end);
 }
 export function Hours({ initial, onSaved }: { initial: Settings; onSaved: (s: Settings) => void }) {
+  const { copy, weekdays } = useContent();
   const { session } = useSession();
   const [zone, setZone] = useState(initial.timezone);
   const [rows, setRows] = useState(() =>
@@ -19,25 +20,25 @@ export function Hours({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
   );
   const [next, setNext] = useState(rows.length),
     [busy, setBusy] = useState(false),
-    [status, setStatus] = useState(""),
-    [error, setError] = useState("");
+    [status, setStatus] = useState<MessageKey>(),
+    [error, setError] = useState<MessageKey>();
   const zones =
     typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
   function update(key: number, patch: Partial<WorkingHour>) {
     setRows(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
-    setStatus("");
+    setStatus(undefined);
   }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    setError("");
-    setStatus("");
+    setError(undefined);
+    setStatus(undefined);
     if (!validZone(zone)) {
-      setError(copy.invalidZone);
+      setError("invalidZone");
       return;
     }
     if (!validHours(rows)) {
-      setError(copy.invalidHours);
+      setError("invalidHours");
       return;
     }
     setBusy(true);
@@ -51,9 +52,9 @@ export function Hours({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
         },
       });
       onSaved(settings);
-      setStatus(copy.saved);
+      setStatus("saved");
     } catch (e) {
-      setError(errorText(e));
+      setError(errorKey(e));
     } finally {
       setBusy(false);
     }
@@ -71,7 +72,7 @@ export function Hours({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
             list="timezone-options"
             onChange={(e) => {
               setZone(e.target.value);
-              setStatus("");
+              setStatus(undefined);
             }}
           />
           <span className="text-body font-normal text-gray">{copy.zoneHelp}</span>
@@ -124,7 +125,7 @@ export function Hours({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
                 label={copy.removeHours}
                 onClick={() => {
                   setRows(rows.filter((item) => item.key !== row.key));
-                  setStatus("");
+                  setStatus(undefined);
                 }}
               >
                 <X aria-hidden className="size-4" />
@@ -145,7 +146,7 @@ export function Hours({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
                 },
               ]);
               setNext(next + 1);
-              setStatus("");
+              setStatus(undefined);
             }}
           >
             <Plus className="size-4" aria-hidden />
@@ -155,8 +156,8 @@ export function Hours({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
             {copy.save}
           </Button>
         </div>
-        {error && <Feedback alert>{error}</Feedback>}
-        {status && <Feedback>{status}</Feedback>}
+        {error && <Feedback alert>{copy[error]}</Feedback>}
+        {status && <Feedback>{copy[status]}</Feedback>}
       </form>
     </section>
   );

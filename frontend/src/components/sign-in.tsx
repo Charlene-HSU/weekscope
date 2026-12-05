@@ -3,12 +3,13 @@ import { CalendarDays } from "lucide-react";
 import { SectionShell } from "./layout/section-shell";
 import { buttonVariants } from "./ui/button";
 import { Feedback } from "./ui/shared";
-import { authMessage, copy } from "@/content/en";
+import { authErrorKey, useContent } from "@/content";
 import { cn } from "@/lib/utils";
 import google from "@/assets/google.png";
 import github from "@/assets/github.svg";
 function Month() {
-  const today = DateTime.local().setLocale("en-US"),
+  const { locale } = useContent();
+  const today = DateTime.local().setLocale(locale),
     monday = today.startOf("month").startOf("week"),
     last = today.endOf("month").endOf("week");
   const days = Array.from(
@@ -31,7 +32,11 @@ function Month() {
         className="grid grid-cols-7 border-b border-rule pb-2 text-center font-mono text-caption text-gray"
       >
         {days.slice(0, 7).map((day) => (
-          <span key={day.weekday}>{day.toFormat("ccc").slice(0, 2)}</span>
+          <span key={day.weekday}>
+            {locale === "zh-TW"
+              ? day.toLocaleString({ weekday: "narrow" })
+              : day.toLocaleString({ weekday: "short" }).slice(0, 2)}
+          </span>
         ))}
       </div>
       <ol className="mt-2 grid grid-cols-7 gap-y-1 text-center font-mono text-body">
@@ -61,7 +66,8 @@ function Month() {
   );
 }
 export function SignIn() {
-  const error = authMessage(new URLSearchParams(location.search).get("auth_error"));
+  const { copy } = useContent();
+  const error = authErrorKey(new URLSearchParams(location.search).get("auth_error"));
   return (
     <SectionShell title={copy.signInHeading}>
       <p className="max-w-prose text-lead text-gray">{copy.signInIntro}</p>
@@ -84,7 +90,7 @@ export function SignIn() {
               </a>
             ))}
           </div>
-          {error && <Feedback alert>{error}</Feedback>}
+          {error && <Feedback alert>{copy[error]}</Feedback>}
           <p className="text-body text-gray">{copy.optionalConnection}</p>
         </div>
         <Month />

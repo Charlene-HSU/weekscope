@@ -1,4 +1,6 @@
-export const copy = {
+export const en = {
+  language: "English",
+  switchLanguage: "Switch to English",
   brand: "Weekscope",
   home: "Weekscope home",
   menu: "Menu",
@@ -166,52 +168,5 @@ export const copy = {
   reauthUnavailable: "Google could not verify a recent sign-in. Contact the Weekscope operator.",
   authUnknown: "Authorization failed. Please try again.",
 } as const;
-export const providerNames = { google: "Google", github: "GitHub" };
-export const weekdays = [
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-  "Sunday",
-] as const;
-export function message(template: string, values: Record<string, string | number>) {
-  return template.replace(/\{(\w+)\}/g, (whole, key: string) => String(values[key] ?? whole));
-}
-export function duration(minutes: number) {
-  const hours = Math.floor(minutes / 60),
-    remainder = minutes % 60;
-  return message(
-    !hours ? copy.durationMinutes : !remainder ? copy.durationHours : copy.durationMixed,
-    { hours, minutes: remainder },
-  );
-}
-export function authMessage(code: string | null) {
-  if (!code) return null;
-  return (
-    (
-      {
-        cancelled: copy.authCancelled,
-        expired_flow: copy.authExpired,
-        provider_unavailable: copy.unavailable,
-        identity_mismatch: copy.authMismatch,
-        identity_in_use: copy.authOwned,
-        reauth_required: copy.reauthRequired,
-        reauth_unavailable: copy.reauthUnavailable,
-      } as Record<string, string>
-    )[code] ?? copy.authUnknown
-  );
-}
 
-export function connectionMessage(code: string) {
-  return (
-    (
-      {
-        connected: copy.connectionSaved,
-        cancelled: copy.connectionCancelled,
-        in_use: copy.connectionInUse,
-      } as Record<string, string>
-    )[code] ?? copy.connectionFailed
-  );
-}
+export type Copy = Record<keyof typeof en, string>;

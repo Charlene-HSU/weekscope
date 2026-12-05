@@ -2,22 +2,23 @@ import { useState } from "react";
 import { Link2, RefreshCw } from "lucide-react";
 import { Button } from "./ui/button";
 import { Feedback } from "./ui/shared";
-import { copy, message, connectionMessage } from "@/content/en";
-import { api, errorText } from "@/lib/api";
+import { message, connectionKey, useContent, type MessageKey } from "@/content";
+import { api, errorKey } from "@/lib/api";
 import type { Connection } from "@/lib/models";
 import { useSession } from "@/lib/session";
-import { dateLabel, weekStart } from "@/lib/time";
+import { weekStart } from "@/lib/time";
 function visibleSelection(connection: Connection) {
   const available = new Set(connection.calendars.map((calendar) => calendar.id));
   return connection.selected_calendar_ids.filter((id) => available.has(id));
 }
 export function GoogleData({ initial, timezone }: { initial: Connection; timezone: string }) {
+  const { copy, dateLabel } = useContent();
   const { session } = useSession();
   const [data, setData] = useState(initial),
     [selected, setSelected] = useState(() => visibleSelection(initial));
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [saved, setSaved] = useState("");
+    [error, setError] = useState<MessageKey>(),
+    [saved, setSaved] = useState<MessageKey>();
   const [callback, setCallback] = useState(() =>
     new URLSearchParams(location.search).get("connection"),
   );
@@ -29,8 +30,8 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
     if (busy) return;
     setBusy(true);
     setCallback(null);
-    setError("");
-    setSaved("");
+    setError(undefined);
+    setSaved(undefined);
     const opts = { csrf: session.csrf_token };
     try {
       if (type === "connect") {
@@ -50,7 +51,7 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
           body: { week_start: weekStart(timezone) },
         });
         apply(result);
-        if (result.status === "ready") setSaved(copy.synced);
+        if (result.status === "ready") setSaved("synced");
         return;
       } else {
         apply(
@@ -61,9 +62,9 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
           }),
         );
       }
-      setSaved(copy.saved);
+      setSaved("saved");
     } catch (e) {
-      setError(type === "sync" ? copy.incomplete : errorText(e));
+      setError(type === "sync" ? "incomplete" : errorKey(e));
       if (type === "sync") {
         try {
           apply(await api<Connection>("/connections/google"));
@@ -100,7 +101,7 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
           {stateText}
         </p>
         {callback && (
-          <Feedback alert={callback !== "connected"}>{connectionMessage(callback)}</Feedback>
+          <Feedback alert={callback !== "connected"}>{copy[connectionKey(callback)]}</Feedback>
         )}
         {data.connected && (
           <p className="font-mono text-body text-gray">
@@ -137,7 +138,7 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
                             ? [...selected, cal.id]
                             : selected.filter((id) => id !== cal.id),
                         );
-                        setSaved("");
+                        setSaved(undefined);
                       }}
                     />
                     {cal.name}
@@ -175,8 +176,8 @@ export function GoogleData({ initial, timezone }: { initial: Connection; timezon
             {copy.busyState}
           </p>
         )}
-        {error && <Feedback alert>{error}</Feedback>}
-        {saved && <Feedback>{saved}</Feedback>}
+        {error && <Feedback alert>{copy[error]}</Feedback>}
+        {saved && <Feedback>{copy[saved]}</Feedback>}
       </div>
     </section>
   );

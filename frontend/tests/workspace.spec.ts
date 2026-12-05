@@ -268,3 +268,49 @@ test("provider callbacks explain conflicting connections and recent sign-in requ
   );
   await expect(google.getByRole("button", { name: "Link Google" })).toBeVisible();
 });
+
+test("switching language preserves the simulated week and remembers the choice", async ({
+  page,
+}) => {
+  await workspace(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "切換為繁體中文" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-TW");
+  await expect(page.locator(".fc-col-header-cell").first()).toContainText("週一");
+  await page.getByRole("button", { name: "少一段時間會怎樣？", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("開始時間", { exact: true }).fill("2026-06-04T09:00");
+  await dialog.getByLabel("結束時間", { exact: true }).fill("2026-06-04T11:00");
+  await dialog.getByRole("button", { name: "開始模擬" }).click();
+  await expect(page.getByText("截止前所缺的時間增加了 2 小時。")).toBeVisible();
+  await page.getByRole("button", { name: "Switch to English" }).click();
+  await expect(page.getByText("The shortfall grew by 2 hr.")).toBeVisible();
+  await page.getByRole("button", { name: "切換為繁體中文" }).click();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "每週行事曆" })).toBeVisible();
+});
+
+test.describe("Traditional Chinese browser", () => {
+  test.use({ locale: "zh-TW", viewport: { width: 390, height: 844 } });
+  test("the mobile language menu preserves unsaved settings and translates existing errors", async ({
+    page,
+  }) => {
+    await workspace(page);
+    await page.route("**/api/settings", (route) =>
+      route.fulfill({ json: { timezone: "Asia/Taipei", working_hours: [] } }),
+    );
+    await page.goto("/settings?auth_error=identity_in_use&provider=google");
+    await expect(page.getByRole("alert")).toHaveText("這個身分已連結到另一個帳號。");
+    await page.getByRole("button", { name: "新增時段" }).click();
+    await page.getByLabel("開始", { exact: true }).fill("10:30");
+    await page.getByRole("button", { name: "選單" }).click();
+    await page.getByRole("menuitem", { name: "Switch to English" }).click();
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("10:30");
+    await expect(page.getByRole("alert")).toHaveText(
+      "This identity is already linked to another account.",
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  });
+});

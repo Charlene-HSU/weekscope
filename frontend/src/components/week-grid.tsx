@@ -1,3 +1,5 @@
+import zhTW from "@fullcalendar/core/locales/zh-tw";
+import type { Copy } from "@/content/en";
 import { useMemo } from "react";
 import FullCalendar from "@fullcalendar/react";
 import timeGrid from "@fullcalendar/timegrid";
@@ -5,8 +7,8 @@ import interaction from "@fullcalendar/interaction";
 import luxon from "@fullcalendar/luxon3";
 import { CalendarRange } from "lucide-react";
 import type { Schedule, PlanTask, Slot } from "@/lib/models";
-import { dateLabel, dayAfter, inZone, slotLabel } from "@/lib/time";
-import { copy, duration, message } from "@/content/en";
+import { dayAfter, inZone } from "@/lib/time";
+import { message, useContent } from "@/content";
 import { Button } from "./ui/button";
 
 type Kind = "work" | "busy" | "unknown" | "removed";
@@ -15,13 +17,7 @@ interface Entry extends Slot {
   kind: Kind;
   task?: PlanTask;
 }
-const kindName = {
-  work: copy.manySlots,
-  busy: copy.busy,
-  unknown: copy.unknown,
-  removed: copy.unavailableSlot,
-};
-function entries(plan: Schedule, removed?: Slot): Entry[] {
+function entries(plan: Schedule, copy: Copy, removed?: Slot): Entry[] {
   return [
     ...plan.busy.map((slot) => ({ ...slot, kind: "busy" as const, title: copy.busy })),
     ...plan.unknown.map((slot) => ({ ...slot, kind: "unknown" as const, title: copy.unknown })),
@@ -40,6 +36,7 @@ function Agenda({
   plan: Schedule;
   select?: (slot: Slot) => void;
 }) {
+  const { copy, dateLabel, slotLabel, duration } = useContent();
   return (
     <ol className="flex flex-col gap-1">
       {Array.from({ length: 7 }, (_, i) => {
@@ -119,7 +116,14 @@ export function WeekGrid({
   removed?: Slot;
   select?: (slot: Slot) => void;
 }) {
-  const items = useMemo(() => entries(plan, removed), [plan, removed]);
+  const { copy, locale } = useContent();
+  const kindName = {
+    work: copy.manySlots,
+    busy: copy.busy,
+    unknown: copy.unknown,
+    removed: copy.unavailableSlot,
+  };
+  const items = useMemo(() => entries(plan, copy, removed), [plan, copy, removed]);
   const events = useMemo(
     () => [
       ...plan.working.map((slot) => ({
@@ -167,7 +171,7 @@ export function WeekGrid({
           initialView="timeGridWeek"
           initialDate={plan.week_start}
           timeZone={plan.timezone}
-          locale="en"
+          locale={locale === "zh-TW" ? zhTW : "en"}
           firstDay={1}
           headerToolbar={false}
           allDaySlot={false}
@@ -176,7 +180,7 @@ export function WeekGrid({
           slotDuration="01:00:00"
           snapDuration="00:15:00"
           slotLabelInterval="02:00:00"
-          slotLabelFormat={{ hour: "numeric", minute: "2-digit", hour12: true }}
+          slotLabelFormat={{ hour: "numeric", minute: "2-digit", hour12: locale === "en-US" }}
           dayHeaderFormat={{ weekday: "short", day: "numeric", month: "numeric" }}
           nowIndicator
           events={events}
@@ -194,7 +198,7 @@ export function WeekGrid({
             )
               select({ start: info.event.start.toISOString(), end: info.event.end.toISOString() });
           }}
-          eventTimeFormat={{ hour: "numeric", minute: "2-digit", hour12: true }}
+          eventTimeFormat={{ hour: "numeric", minute: "2-digit", hour12: locale === "en-US" }}
           displayEventEnd
           eventMinHeight={15}
         />

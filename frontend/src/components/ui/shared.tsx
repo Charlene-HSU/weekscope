@@ -1,7 +1,7 @@
 import type { InputHTMLAttributes, ReactNode } from "react";
 import { AlertCircle } from "lucide-react";
-import { copy } from "@/content/en";
-import { errorText } from "@/lib/api";
+import { useContent } from "@/content";
+import { errorKey } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button, type ButtonProps } from "./button";
 import {
@@ -32,14 +32,16 @@ export function Feedback({ children, alert = false }: { children: ReactNode; ale
   );
 }
 export function Failure({ retry, error }: { retry: () => void; error?: unknown }) {
+  const { copy } = useContent();
   return (
     <div className="panel flex flex-wrap items-center justify-between gap-4">
-      <Feedback alert>{error ? errorText(error) : copy.error}</Feedback>
+      <Feedback alert>{error ? copy[errorKey(error)] : copy.error}</Feedback>
       <Button onClick={retry}>{copy.retry}</Button>
     </div>
   );
 }
 export function Loading() {
+  const { copy } = useContent();
   return (
     <p role="status" className="text-paragraph text-gray">
       {copy.loading}

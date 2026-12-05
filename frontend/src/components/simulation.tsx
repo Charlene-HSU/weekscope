@@ -2,10 +2,10 @@ import { useState, type FormEvent } from "react";
 import { LocalTimeInput } from "./ui/local-time";
 import { Button } from "./ui/button";
 import { Modal, Feedback } from "./ui/shared";
-import { copy, duration, message } from "@/content/en";
-import { api, errorText } from "@/lib/api";
+import { message, useContent, type MessageKey } from "@/content";
+import { api, errorKey } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import { inZone, instant, localTime, scenarioRequest, slotLabel } from "@/lib/time";
+import { inZone, instant, localTime, scenarioRequest } from "@/lib/time";
 import type { Change, Schedule, Simulation, Slot } from "@/lib/models";
 
 function initialSlot(schedule: Schedule) {
@@ -27,29 +27,30 @@ export function Scenario({
   onClose: () => void;
   onResult: (result: Simulation, slot: Slot) => void;
 }) {
+  const { copy } = useContent();
   const { session } = useSession();
   const initial = selection ?? initialSlot(baseline);
   const [start, setStart] = useState(localTime(initial.start, baseline.timezone)),
     [end, setEnd] = useState(localTime(initial.end, baseline.timezone));
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState<MessageKey>();
   async function simulate(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
     const first = instant(start.local, baseline.timezone, start.offset);
     const last = instant(end.local, baseline.timezone, end.offset);
     if (!first || !last) {
-      setError(copy.invalidTime);
+      setError("invalidTime");
       return;
     }
     const slot = { start: first, end: last },
       request = scenarioRequest(baseline, slot);
     if (!request) {
-      setError(copy.badSlot);
+      setError("badSlot");
       return;
     }
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       const result = await api<Simulation>("/simulations", {
         method: "POST",
@@ -58,7 +59,7 @@ export function Scenario({
       });
       onResult(result, slot);
     } catch (e) {
-      setError(errorText(e));
+      setError(errorKey(e));
     } finally {
       setBusy(false);
     }
@@ -87,7 +88,7 @@ export function Scenario({
           onChange={setEnd}
           required
         />
-        {error && <Feedback alert>{error}</Feedback>}
+        {error && <Feedback alert>{copy[error]}</Feedback>}
         <div className="form-actions">
           <Button disabled={busy} onClick={onClose}>
             {copy.cancel}
@@ -109,6 +110,7 @@ function Outcome({
   shortfall: number | null;
   zone: string;
 }) {
+  const { copy, slotLabel, duration } = useContent();
   return (
     <>
       {slots.length ? (
@@ -131,6 +133,7 @@ function Outcome({
   );
 }
 function Side({ change, original, zone }: { change: Change; original: boolean; zone: string }) {
+  const { copy } = useContent();
   return (
     <section className={original ? "compare-left" : "compare-right"}>
       <h4 className="mb-3 font-mono text-body font-bold">
@@ -145,6 +148,7 @@ function Side({ change, original, zone }: { change: Change; original: boolean; z
   );
 }
 export function Comparison({ result, removed }: { result: Simulation; removed: Slot }) {
+  const { copy, slotLabel, duration } = useContent();
   const zone = result.schedule.timezone;
   return (
     <section aria-label={copy.compare} className="panel">
